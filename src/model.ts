@@ -7,7 +7,7 @@ const TYPES: Record<number, ColumnType> = { 2: 'string', 6: 'int', 8: 'double', 
 
 export interface PbixColumn extends Column { table: string; description?: string; category?: string; summarizeBy: number; kind: 'data' | 'calculated' }
 export interface PbixTable extends Table { columns: PbixColumn[]; description?: string; auto: boolean; expression?: string; query?: string; mode: 'import' | 'directQuery' | 'other' }
-export interface Hierarchy { table: string; name: string; levels: string[] }
+export interface Hierarchy { table: string; name: string; levels: { name: string; column: string }[] }
 export interface Role { name: string; filters: { table: string; expression: string }[] }
 export interface PbixModel extends Model { tables: PbixTable[]; hierarchies: Hierarchy[]; expressions: { name: string; text: string }[]; roles: Role[] }
 
@@ -131,7 +131,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
   const levels = db.table('Level');
   const hierarchies = db.table('Hierarchy').filter(h => known.has(tname(h.TableID))).map(h => ({
     table: tname(h.TableID), name: str(h.Name),
-    levels: levels.filter(l => l.HierarchyID === h.ID).sort((a, b) => Number(a.Ordinal ?? a.Index) - Number(b.Ordinal ?? b.Index)).map(l => colName(columns.get(l.ColumnID as number))),
+    levels: levels.filter(l => l.HierarchyID === h.ID).sort((a, b) => Number(a.Ordinal ?? a.Index) - Number(b.Ordinal ?? b.Index)).map(l => ({ name: str(l.Name), column: colName(columns.get(l.ColumnID as number)) })),
   }));
   const perms = db.table('TablePermission');
   const roles = db.table('Role').map(r => ({

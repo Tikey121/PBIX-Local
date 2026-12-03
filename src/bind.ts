@@ -1,0 +1,210 @@
+// From report fields and filters to engine queries.
+import { Ctx, DateTime, DaxError, Engine, compare, type Value } from 'daxlang';
+import { fieldOf, literal, type FieldExpr, type Filter, type Json, type Visual } from './report.js';
+import type { PbixColumn, PbixModel } from './model.js';
+
+export interface ColumnRef { table: string; column: string }
+const q = (t: string) => `'${t.replace(/'/g, "''")}'`;
+const b = (c: string) => `[${c.replace(/]/g, ']]')}]`;
+const AGG = ['SUM', 'AVERAGE', 'DISTINCTCOUNT', 'MIN', 'MAX', 'COUNTA', 'MEDIAN', 'STDEV.P', 'VAR.P'];
+
+/** A visual that takes longer is given up, so that the page stays usable. */
+const VISUAL_MS = 5000;
+
+/** Filters of one column the person chose on the page. */
+export type Picks = Map<string, Value[]>;
+export const pickKey = (c: ColumnRef) => `${c.table}\u0001${c.column}`;
+
+export interface Data {
+  groups: { label: string; ref: ColumnRef; format?: string }[];
+  measures: { label: string; role: string; format?: string; error?: string }[];
+  rows: Value[][];
+  truncated: boolean;
+}
+
+export class Binding {
+  readonly engine: Engine;
+  private readonly cols = new Map<string, PbixColumn>();
+  constructor(readonly model: PbixModel) {
+    this.engine = new Engine(model);
+    for (const t of model.tables) for (const c of t.columns) this.cols.set(`${t.name}\u0001${c.name}`.toLowerCase(), c);
+  }
+  col(r: ColumnRef): PbixColumn | undefined { return this.cols.get(pickKey(r).toLowerCase()); }
+
+  /** The column a field groups by, if it does. */
+  columnOf(f: FieldExpr): ColumnRef | undefined {
+    if (f.kind === 'column') return { table: f.table, column: f.name };
+    if (f.kind !== 'level') return undefined;
+    if (f.column) {
+      const r = this.model.relationships.find(r => r.fromTable === f.table && r.fromColumn === f.column && /^LocalDateTable_/.test(r.toTable));
+      const h = r && this.model.hierarchies.find(h => h.table === r.toTable), l = h?.levels.find(l => l.name === f.level);
+      return r && { table: r.toTable, column: l?.column ?? f.level };
+    }
+    const l = this.model.hierarchies.find(h => h.table === f.table && h.name === f.hierarchy)?.levels.find(l => l.name === f.level);
+    return l && { table: f.table, column: l.column };
+  }
+  expressionOf(f: FieldExpr): string | undefined {
+    if (f.kind === 'measure') return b(f.name);
+    if (f.kind === 'agg') return AGG[f.fn] ? `${AGG[f.fn]}(${q(f.table)}${b(f.name)})` : undefined;
+    return undefined;
+  }
+  formatOf(f: FieldExpr): string | undefined {
+    if (f.kind === 'measure') return this.model.measures.find(m => m.name === f.name)?.format;
+    if (f.kind === 'agg' && (f.fn === 2 || f.fn === 5)) return '#,0';
+    const c = f.kind === 'agg' ? this.col({ table: f.table, column: f.name }) : undefined;
+    return c?.format;
+  }
+  /** A column ordered by another, as months are by their number. */
+  private orderKey(r: ColumnRef): ((v: Value) => Value) | undefined {
+    const c = this.col(r), s = c?.sortBy ? this.col({ table: r.table, column: c.sortBy }) : undefined;
+    if (!c || !s) return undefined;
+    const a = c.data(), o = s.data(), map = new Map<Value, Value>();
+    for (let i = 0; i < a.codes.length; i++) if (a.codes[i] >= 0 && !map.has(a.dict[a.codes[i]])) map.set(a.dict[a.codes[i]], o.codes[i] < 0 ? null : o.dict[o.codes[i]]);
+    return v => map.get(v) ?? null;
+  }
+  sorter(r: ColumnRef): (x: Value, y: Value) => number {
+    const k = this.orderKey(r);
+    return k ? (x, y) => compare(k(x), k(y)) : compare;
+  }
+
+  /** Filters in force. `missed` counts those we could not apply: a visual under one must say so. */
+  context(filters: Filter[], picks: Picks, base?: Ctx): { ctx: Ctx; after: Filter[]; missed: number } {
+    let ctx = base ? base.clone() : new Ctx();
+    const after: Filter[] = [];
+    let missed = 0;
+    for (const [k, values] of picks) {
+      const [table, column] = k.split('\u0001');
+      try { ctx = this.engine.context([{ table, column, values }], ctx); } catch { missed++; }
+    }
+    for (const given of filters) {
+      if (!given.where.length) continue;
+      // The condition may test another column than the one shown, such as the key behind a name.
+      const named = columnsIn(given.where), real = named.map(x => fieldOf(x, given.from));
+      if (new Set(real.map(x => JSON.stringify(this.columnOf(x)))).size > 1) { missed++; continue; }
+      const f = real[0] && this.columnOf(real[0]) ? { ...given, field: real[0] } : given;
+      const ref = this.columnOf(f.field);
+      if (!ref) { if (f.field.kind === 'measure' || f.field.kind === 'agg') after.push(f); else missed++; continue; }
+      const c = this.col(ref);
+      if (!c) { missed++; continue; }
+      try {
+        const top = this.top(f, ctx);
+        const tests = top ?? f.where.map(w => this.test(w.Condition, f));
+        const d = c.data(), keep: Value[] = [];
+        for (const v of [null, ...d.dict]) if (tests.every(t => t(v))) keep.push(v);
+        ctx = this.engine.context([{ ...ref, values: keep }], ctx);
+      } catch { missed++; }
+    }
+    return { ctx, after, missed };
+  }
+
+  /** "Top 10 products by sales". */
+  private top(f: Filter, ctx: Ctx): ((v: Value) => boolean)[] | null {
+    const sub = f.sub;
+    if (f.type !== 'TopN' || !sub) return null;
+    const ref = this.columnOf(f.field)!, expr = this.expressionOf(sub.by);
+    if (!expr) throw new DaxError('unknown order');
+    const r = this.engine.query([ref], [{ name: 'x', expression: expr }], ctx);
+    if (r.errors[0]) throw new DaxError(r.errors[0]);
+    r.rows.sort((x, y) => compare(x[1], y[1]) * (sub.desc ? -1 : 1));
+    const last = r.rows[sub.n - 1]?.[1];
+    const keep = new Set(r.rows.filter((x, i) => i < sub.n || compare(x[1], last) === 0).map(x => keyText(x[0])));
+    return [v => keep.has(keyText(v))];
+  }
+
+  test(c: Json, f: Filter): (v: Value) => boolean {
+    const value = (e: Json): Value => this.value(e);
+    const same = (x: Value, y: Value) => (x === null || y === null ? x === y || (x === null && y === '') || (y === null && x === '') : typeof x === 'string' || typeof y === 'string' ? String(x).toLowerCase() === String(y).toLowerCase() : compare(x, y) === 0);
+    if (!c) throw new DaxError('no condition');
+    if (c.Not) { const t = this.test(c.Not.Expression, f); return v => !t(v); }
+    if (c.And) { const x = this.test(c.And.Left, f), y = this.test(c.And.Right, f); return v => x(v) && y(v); }
+    if (c.Or) { const x = this.test(c.Or.Left, f), y = this.test(c.Or.Right, f); return v => x(v) || y(v); }
+    if (c.In) {
+      if (c.In.Expressions?.length !== 1 || !c.In.Values) throw new DaxError('several columns');
+      const list: Value[] = c.In.Values.map((r: Json) => value(r[0]));
+      const keys = new Set(list.map(keyText));
+      return v => keys.has(keyText(v)) || (v === null && keys.has(keyText(null)));
+    }
+    if (c.Comparison) {
+      const w = value(c.Comparison.Right), k = c.Comparison.ComparisonKind;
+      if (k === 0) return v => same(v, w);
+      return v => {
+        if (v === null && typeof w !== 'number') return false;
+        const x = compare(v ?? 0, w);
+        return k === 1 ? x > 0 : k === 2 ? x >= 0 : k === 3 ? x < 0 : x <= 0;
+      };
+    }
+    if (c.Between) { const lo = value(c.Between.LowerBound), hi = value(c.Between.UpperBound); return v => v !== null && compare(v, lo) >= 0 && compare(v, hi) <= 0; }
+    if (c.Contains) { const w = String(value(c.Contains.Right)).toLowerCase(); return v => String(v ?? '').toLowerCase().includes(w); }
+    if (c.StartsWith) { const w = String(value(c.StartsWith.Right)).toLowerCase(); return v => String(v ?? '').toLowerCase().startsWith(w); }
+    throw new DaxError('unknown condition');
+  }
+
+  private value(e: Json): Value {
+    // ScopedEval ("up to the last date") is refused: which filters it looks under is not known, so the visual is flagged.
+    if (e?.Literal) {
+      const v = literal(e.Literal.Value);
+      return v instanceof Date ? new DateTime(v.getTime() / 86400000 + 25569) : v;
+    }
+    if (e?.DateSpan) {
+      const v = this.value(e.DateSpan.Expression), u = e.DateSpan.TimeUnit;
+      if (!(v instanceof DateTime)) return v;
+      const d = v.date;
+      if (u === 0) return DateTime.of(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+      if (u === 2) return DateTime.of(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+      if (u === 3) return DateTime.of(d.getUTCFullYear(), 1, 1);
+      return v;
+    }
+    if (e?.Now) { const n = this.engine.now(); return new DateTime((n.getTime() - n.getTimezoneOffset() * 60000) / 86400000 + 25569); }
+    if (e?.DateAdd) {
+      const v = this.value(e.DateAdd.Expression), n = e.DateAdd.Amount, u = e.DateAdd.TimeUnit;
+      if (!(v instanceof DateTime)) throw new DaxError('not a date');
+      if (u === 0) return new DateTime(v.v + n);
+      if (u === 1) return new DateTime(v.v + 7 * n);
+      const d = v.date;
+      if (u === 2 || u === 3) {
+        const m = d.getUTCMonth() + (u === 3 ? 12 * n : n), end = new Date(Date.UTC(d.getUTCFullYear(), m + 1, 0)).getUTCDate();
+        return DateTime.of(d.getUTCFullYear(), m + 1, Math.min(d.getUTCDate(), end));
+      }
+    }
+    throw new DaxError('unknown value');
+  }
+
+  /** Data of a visual: the columns in `by`, then every measure in `roles`. */
+  data(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: { levels?: number; max?: number } = {}): Data & { missed: number } {
+    const groups: Data['groups'] = [], measures: Data['measures'] = [], exprs: { name: string; expression: string }[] = [];
+    for (const r of by) {
+      let list = (v.roles[r] ?? []).filter(p => this.columnOf(p.field));
+      if (opts.levels !== undefined) list = list.slice(0, opts.levels);
+      for (const p of list) { const ref = this.columnOf(p.field)!; groups.push({ label: p.label, ref, format: this.col(ref)?.format }); }
+    }
+    for (const r of roles) for (const p of v.roles[r] ?? []) {
+      const expression = this.expressionOf(p.field);
+      if (expression) { measures.push({ label: p.label, role: r, format: this.formatOf(p.field) }); exprs.push({ name: p.label, expression }); }
+    }
+    let missed = 0;
+    const extra = after.map(f => ({ f, expression: this.expressionOf(f.field) })).filter(x => x.expression);
+    const res = this.engine.query(groups.map(g => g.ref), [...exprs, ...extra.map(x => ({ name: 'f', expression: x.expression! }))], ctx, { max: opts.max, ms: VISUAL_MS });
+    measures.forEach((m, i) => { m.error = res.errors[i]; });
+    let rows = res.rows;
+    const w = groups.length + measures.length;
+    extra.forEach((x, i) => {
+      try {
+        if (res.errors[measures.length + i]) throw new DaxError('filter');
+        const tests = x.f.where.map(c => this.test(c.Condition, x.f));
+        rows = rows.filter(r => tests.every(t => t(r[w + i])));
+      } catch { missed++; }
+    });
+    return { groups, measures, rows: rows.map(r => r.slice(0, w)), truncated: res.truncated, missed };
+  }
+}
+
+/** The columns a condition tests, wherever they are in it. */
+function columnsIn(x: Json, out: Json[] = []): Json[] {
+  if (!x || typeof x !== 'object') return out;
+  if (x.Column || x.HierarchyLevel) { out.push(x); return out; }
+  if (x.Aggregation || x.Measure || x.ScopedEval) return out;
+  for (const v of Object.values(x)) columnsIn(v, out);
+  return out;
+}
+
+const keyText = (v: Value): string => (v === null ? '' : v instanceof DateTime ? `d${Math.round(v.v * 86400)}` : typeof v === 'number' ? `n${v}` : typeof v === 'boolean' ? `b${v}` : `s${v.toLowerCase()}`);

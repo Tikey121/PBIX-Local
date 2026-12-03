@@ -6,9 +6,9 @@ export type FieldExpr =
   | { kind: 'agg'; table: string; name: string; fn: number }
   | { kind: 'level'; table: string; hierarchy: string; level: string; column?: string }
   | { kind: 'other' };
-export interface Projection { field: FieldExpr; ref: string; label: string }
+export interface Projection { field: FieldExpr; ref: string; label: string; active?: boolean }
 export type Json = any;
-export interface Filter { field: FieldExpr; type: string; where: Json[]; from: Record<string, string>; invalid?: boolean }
+export interface Filter { field: FieldExpr; type: string; where: Json[]; from: Record<string, string>; sub?: { by: FieldExpr; desc: boolean; n: number } }
 export interface Visual {
   id: string; type: string;
   x: number; y: number; w: number; h: number; z: number;
@@ -59,13 +59,28 @@ export function literal(v: string): string | number | boolean | Date | null {
 }
 export const lit = (e: Json) => { const v = e?.expr?.Literal?.Value ?? e?.Literal?.Value; return typeof v === 'string' ? literal(v) : undefined; };
 
+/** The inner query of a "top N" filter. */
+function subOf(list: Json): Filter['sub'] {
+  const q = (list ?? []).find((s: Json) => s?.Expression?.Subquery)?.Expression.Subquery.Query;
+  if (!q?.Top || !q.OrderBy?.[0]) return undefined;
+  const from: Record<string, string> = {};
+  for (const s of q.From ?? []) if (s.Name && s.Entity) from[s.Name] = s.Entity;
+  return { by: fieldOf(q.OrderBy[0].Expression, from), desc: q.OrderBy[0].Direction === 2, n: q.Top };
+}
+/** What was chosen in a slicer when the file was saved. */
+export function slicerFilter(v: Visual): Filter | undefined {
+  const f = v.objects?.general?.[0]?.properties?.filter?.filter, p = Object.values(v.roles)[0]?.[0];
+  if (!f || !p) return undefined;
+  return filtersOf([{ expression: undefined, filter: f }]).map(x => ({ ...x, field: p.field }))[0];
+}
+
 function filtersOf(list: Json): Filter[] {
   const raw = parseJson(list);
   if (!Array.isArray(raw)) return [];
   return raw.filter(f => f?.filter).map(f => {
     const from: Record<string, string> = {};
     for (const s of f.filter.From ?? []) if (s.Name && s.Entity) from[s.Name] = s.Entity;
-    return { field: fieldOf(f.expression ?? f.field, from), type: f.type ?? '', where: f.filter.Where ?? [], from, invalid: (f.filter.From ?? []).some((s: Json) => !s.Entity) };
+    return { field: fieldOf(f.expression ?? f.field, from), type: f.type ?? '', where: f.filter.Where ?? [], from, sub: subOf(f.filter.From) };
   });
 }
 
@@ -122,7 +137,7 @@ function fromLayout(j: Json): Report | undefined {
           const roles: Record<string, Projection[]> = {};
           for (const [r, list] of Object.entries<Json>(sv?.projections ?? {})) roles[r] = (list ?? []).map((x: Json) => {
             const field = select.get(x.queryRef) ?? { kind: 'other' as const };
-            return { field, ref: x.queryRef ?? '', label: sv.columnProperties?.[x.queryRef]?.displayName ?? labelOf(field, x.queryRef ?? '') };
+            return { active: x.active, field, ref: x.queryRef ?? '', label: sv.columnProperties?.[x.queryRef]?.displayName ?? labelOf(field, x.queryRef ?? '') };
           });
           return {
             id: c.name ?? String(v.id ?? ''), type: sv?.visualType ?? (c.singleVisualGroup ? 'group' : 'unknown'),
@@ -161,7 +176,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
         const pos = v.position ?? {}, sv = v.visual, roles: Record<string, Projection[]> = {};
         for (const [r, s] of Object.entries<Json>(sv?.query?.queryState ?? {})) roles[r] = (s?.projections ?? []).map((x: Json) => {
           const field = fieldOf(x.field);
-          return { field, ref: x.queryRef ?? '', label: x.displayName ?? labelOf(field, x.queryRef ?? '') };
+          return { active: x.active, field, ref: x.queryRef ?? '', label: x.displayName ?? labelOf(field, x.queryRef ?? '') };
         });
         visuals.push({
           id: v.name ?? k, type: sv?.visualType ?? (v.visualGroup ? 'group' : 'unknown'),

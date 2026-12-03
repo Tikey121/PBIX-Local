@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>pbixview</title>
+<style>html,body{height:100%;margin:0}body{display:flex;flex-direction:column}#v{flex:1;min-height:0}</style>
+<input type="file" id="f" accept=".pbix"><div id="v"></div>
+<script type="module">
+import { createPbixView } from '../src/index.ts';
+let h; const open = async (b, n) => { h?.destroy(); h = createPbixView(document.getElementById('v'), { bytes: new Uint8Array(b), filename: n }); };
+document.getElementById('f').onchange = async e => open(await e.target.files[0].arrayBuffer());
+const u = new URLSearchParams(location.search).get('f'); if (u) fetch(u).then(r => r.arrayBuffer()).then(open);
+</script>
