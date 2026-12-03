@@ -1,0 +1,177 @@
+// Report pages, from either layout: the older Report/Layout, or the newer Report/definition folder.
+
+export type FieldExpr =
+  | { kind: 'column'; table: string; name: string }
+  | { kind: 'measure'; table: string; name: string }
+  | { kind: 'agg'; table: string; name: string; fn: number }
+  | { kind: 'level'; table: string; hierarchy: string; level: string; column?: string }
+  | { kind: 'other' };
+export interface Projection { field: FieldExpr; ref: string; label: string }
+export type Json = any;
+export interface Filter { field: FieldExpr; type: string; where: Json[]; from: Record<string, string>; invalid?: boolean }
+export interface Visual {
+  id: string; type: string;
+  x: number; y: number; w: number; h: number; z: number;
+  hidden: boolean;
+  group?: string;
+  title?: string;
+  roles: Record<string, Projection[]>;
+  sort: { field: FieldExpr; desc: boolean }[];
+  filters: Filter[];
+  objects: Json;
+  container: Json;
+}
+export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string }
+export interface Report { pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array> }
+
+const parseJson = (v: unknown): Json => { if (typeof v !== 'string') return v ?? undefined; try { return JSON.parse(v); } catch { return undefined; } };
+export function decodeText(b: Uint8Array): string {
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b.subarray(2));
+  if (b.length > 1 && b[1] === 0) return new TextDecoder('utf-16le').decode(b);
+  return new TextDecoder().decode(b);
+}
+
+export function fieldOf(e: Json, from: Record<string, string> = {}): FieldExpr {
+  const entity = (x: Json): string => x?.SourceRef?.Entity ?? from[x?.SourceRef?.Source] ?? '';
+  if (e?.Column) return { kind: 'column', table: entity(e.Column.Expression), name: e.Column.Property };
+  if (e?.Measure) return { kind: 'measure', table: entity(e.Measure.Expression), name: e.Measure.Property };
+  if (e?.Aggregation) {
+    const c = e.Aggregation.Expression?.Column;
+    if (c) return { kind: 'agg', table: entity(c.Expression), name: c.Property, fn: e.Aggregation.Function };
+  }
+  if (e?.HierarchyLevel) {
+    const h = e.HierarchyLevel.Expression?.Hierarchy, v = h?.Expression?.PropertyVariationSource;
+    return v ? { kind: 'level', table: entity(v.Expression), column: v.Property, hierarchy: h.Hierarchy, level: e.HierarchyLevel.Level }
+      : { kind: 'level', table: entity(h?.Expression), hierarchy: h?.Hierarchy ?? '', level: e.HierarchyLevel.Level };
+  }
+  return { kind: 'other' };
+}
+
+/** A literal such as 'Red', 12L, 3D, true, datetime'…' or null. */
+export function literal(v: string): string | number | boolean | Date | null {
+  if (v === 'null') return null;
+  if (v === 'true' || v === 'false') return v === 'true';
+  const d = /^datetime'([^']+)'$/.exec(v);
+  if (d) return new Date(/Z$|[+-]\d\d:\d\d$/.test(d[1]) ? d[1] : `${d[1]}Z`);
+  if (v.startsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
+  const n = Number(v.replace(/[LDMdlm]$/, ''));
+  return Number.isNaN(n) ? v : n;
+}
+export const lit = (e: Json) => { const v = e?.expr?.Literal?.Value ?? e?.Literal?.Value; return typeof v === 'string' ? literal(v) : undefined; };
+
+function filtersOf(list: Json): Filter[] {
+  const raw = parseJson(list);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(f => f?.filter).map(f => {
+    const from: Record<string, string> = {};
+    for (const s of f.filter.From ?? []) if (s.Name && s.Entity) from[s.Name] = s.Entity;
+    return { field: fieldOf(f.expression ?? f.field, from), type: f.type ?? '', where: f.filter.Where ?? [], from, invalid: (f.filter.From ?? []).some((s: Json) => !s.Entity) };
+  });
+}
+
+function labelOf(f: FieldExpr, ref: string): string {
+  switch (f.kind) {
+    case 'column': case 'measure': return f.name;
+    case 'agg': return f.fn === 0 ? f.name : `${['Sum', 'Average', 'Count', 'Min', 'Max', 'Count', 'Median', 'Standard deviation', 'Variance'][f.fn] ?? ''} of ${f.name}`;
+    case 'level': return f.level;
+    default: return ref;
+  }
+}
+const titleOf = (c: Json): string | undefined => {
+  const t = c?.title?.[0]?.properties;
+  if (!t || lit(t.show) === false) return undefined;
+  const v = lit(t.text);
+  return typeof v === 'string' ? v : undefined;
+};
+
+/** Files by path inside the .pbix. */
+export function readReport(files: Map<string, Uint8Array>): Report | undefined {
+  const images = new Map<string, Uint8Array>(), theme: string[] = [];
+  for (const [k, v] of files) {
+    if (/^Report\/StaticResources\/.*\.(png|jpe?g|gif|svg|bmp|webp)$/i.test(k)) images.set(k.split('/').at(-1)!, v);
+  }
+  let report: Report | undefined;
+  const old = files.get('Report/Layout');
+  if (old) report = fromLayout(parseJson(decodeText(old).replace(/^\ufeff/, '')));
+  else if (files.has('Report/definition/report.json')) report = fromDefinition(files);
+  if (!report) return undefined;
+  report.images = images;
+  // The theme in use, then the base one.
+  const themes = [...files.keys()].filter(k => /^Report\/StaticResources\/.*\.json$/i.test(k));
+  const custom = themes.find(k => /RegisteredResources/i.test(k)) ?? themes[0];
+  if (custom) { const t = parseJson(decodeText(files.get(custom)!)); if (Array.isArray(t?.dataColors)) theme.push(...t.dataColors.filter((c: Json) => typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c))); }
+  report.theme = theme;
+  return report;
+}
+
+function fromLayout(j: Json): Report | undefined {
+  if (!Array.isArray(j?.sections)) return undefined;
+  return {
+    images: new Map(), theme: [], filters: filtersOf(j.filters),
+    pages: [...j.sections].sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0)).map((s: Json) => {
+      const cfg = parseJson(s.config) ?? {};
+      return {
+        name: s.name ?? '', title: s.displayName ?? s.name ?? '', w: s.width ?? 1280, h: s.height ?? 720,
+        hidden: cfg.visibility === 1, filters: filtersOf(s.filters), background: pageColor(cfg.objects),
+        visuals: (s.visualContainers ?? []).map((v: Json): Visual | null => {
+          const c = parseJson(v.config);
+          if (!c) return null;
+          const p = c.layouts?.[0]?.position ?? {}, sv = c.singleVisual, q = sv?.prototypeQuery, from: Record<string, string> = {};
+          for (const f of q?.From ?? []) if (f.Name && f.Entity) from[f.Name] = f.Entity;
+          const select = new Map<string, FieldExpr>((q?.Select ?? []).map((x: Json) => [x.Name, fieldOf(x, from)]));
+          const roles: Record<string, Projection[]> = {};
+          for (const [r, list] of Object.entries<Json>(sv?.projections ?? {})) roles[r] = (list ?? []).map((x: Json) => {
+            const field = select.get(x.queryRef) ?? { kind: 'other' as const };
+            return { field, ref: x.queryRef ?? '', label: sv.columnProperties?.[x.queryRef]?.displayName ?? labelOf(field, x.queryRef ?? '') };
+          });
+          return {
+            id: c.name ?? String(v.id ?? ''), type: sv?.visualType ?? (c.singleVisualGroup ? 'group' : 'unknown'),
+            x: p.x ?? v.x ?? 0, y: p.y ?? v.y ?? 0, w: p.width ?? v.width ?? 0, h: p.height ?? v.height ?? 0, z: p.z ?? v.z ?? 0,
+            hidden: sv?.display?.mode === 'hidden' || c.singleVisualGroup?.display?.mode === 'hidden', group: c.parentGroupName,
+            title: titleOf(sv?.vcObjects), roles,
+            sort: (q?.OrderBy ?? []).map((o: Json) => ({ field: fieldOf(o.Expression, from), desc: o.Direction === 2 })),
+            filters: filtersOf(v.filters), objects: sv?.objects ?? {}, container: sv?.vcObjects ?? {},
+          };
+        }).filter((v: Visual | null) => v),
+      };
+    }),
+  };
+}
+
+function pageColor(o: Json): string | undefined {
+  const c = lit(o?.background?.[0]?.properties?.color?.solid?.color);
+  return typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c) ? c : undefined;
+}
+
+function fromDefinition(files: Map<string, Uint8Array>): Report {
+  const read = (p: string): Json => { const b = files.get(p); return b ? parseJson(decodeText(b).replace(/^\ufeff/, '')) : undefined; };
+  const root = 'Report/definition/', meta = read(`${root}pages/pages.json`), rep = read(`${root}report.json`);
+  const ids = [...new Set([...files.keys()].map(k => /^Report\/definition\/pages\/([^/]+)\/page\.json$/.exec(k)?.[1]).filter((x): x is string => !!x))];
+  const order: string[] = meta?.pageOrder ?? [];
+  ids.sort((a, b) => (order.indexOf(a) + 1 || 1e6) - (order.indexOf(b) + 1 || 1e6));
+  return {
+    images: new Map(), theme: [], filters: filtersOf(rep?.filterConfig?.filters),
+    pages: ids.map(id => {
+      const p = read(`${root}pages/${id}/page.json`) ?? {};
+      const visuals: Visual[] = [];
+      for (const k of files.keys()) {
+        if (!k.startsWith(`${root}pages/${id}/visuals/`) || !k.endsWith('/visual.json')) continue;
+        const v = read(k);
+        if (!v) continue;
+        const pos = v.position ?? {}, sv = v.visual, roles: Record<string, Projection[]> = {};
+        for (const [r, s] of Object.entries<Json>(sv?.query?.queryState ?? {})) roles[r] = (s?.projections ?? []).map((x: Json) => {
+          const field = fieldOf(x.field);
+          return { field, ref: x.queryRef ?? '', label: x.displayName ?? labelOf(field, x.queryRef ?? '') };
+        });
+        visuals.push({
+          id: v.name ?? k, type: sv?.visualType ?? (v.visualGroup ? 'group' : 'unknown'),
+          x: pos.x ?? 0, y: pos.y ?? 0, w: pos.width ?? 0, h: pos.height ?? 0, z: pos.z ?? 0,
+          hidden: !!v.isHidden, group: v.parentGroupName, title: titleOf(sv?.visualContainerObjects), roles,
+          sort: (sv?.query?.sortDefinition?.sort ?? []).map((s: Json) => ({ field: fieldOf(s.field), desc: s.direction === 'Descending' })),
+          filters: filtersOf(v.filterConfig?.filters), objects: sv?.objects ?? {}, container: sv?.visualContainerObjects ?? {},
+        });
+      }
+      return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), background: pageColor(p.objects), visuals };
+    }),
+  };
+}

@@ -44,7 +44,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
   const partitions = db.table('Partition');
   const outTables: PbixTable[] = [];
   for (const t of tables.values()) {
-    if (Number(t.SystemFlags ?? 0) !== 0) continue;
+    if (Number(t.SystemFlags ?? 0) & 1) continue;
     const name = str(t.Name);
     const cols = [...columns.values()].filter(c => c.TableID === t.ID && [1, 2, 4].includes(Number(c.Type ?? c.BindingType ?? 1)));
     let rows = 0;
