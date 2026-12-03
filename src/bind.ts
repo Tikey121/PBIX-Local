@@ -79,7 +79,7 @@ export class Binding {
     for (const given of filters) {
       if (!given.where.length) continue;
       // The condition may test another column than the one shown, such as the key behind a name.
-      const named = columnsIn(given.where), real = named.map(x => fieldOf(x, given.from));
+      const named = columnsIn(given.where.map(w => w.Condition)), real = named.map(x => fieldOf(x, given.from));
       if (new Set(real.map(x => JSON.stringify(this.columnOf(x)))).size > 1) { missed++; continue; }
       const f = real[0] && this.columnOf(real[0]) ? { ...given, field: real[0] } : given;
       const ref = this.columnOf(f.field);
