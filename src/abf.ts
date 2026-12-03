@@ -6,6 +6,8 @@ const utf16 = new TextDecoder('utf-16le');
 const u32 = (b: Uint8Array, o: number) => new DataView(b.buffer, b.byteOffset + o, 4).getUint32(0, true);
 const u64 = (b: Uint8Array, o: number) => u32(b, o) + u32(b, o + 4) * 2 ** 32;
 
+const threadsOf = (a: number, b: number) => a * b;
+
 /** Refuse models that would not fit in a browser tab. */
 export const MAX_MODEL = 1.5e9;
 
@@ -29,6 +31,7 @@ export function inflateModel(data: Uint8Array): Uint8Array {
   } else if (sig.includes('multithreaded XPrs9')) {
     const [main, prefix, prefixThreads, mainThreads] = [0, 8, 16, 24].map(o => u64(data, pos + o)) as [number, number, number, number];
     pos += 40;
+    if (threadsOf(main, mainThreads) + threadsOf(prefix, prefixThreads) > data.length) throw new Error('The data model is damaged.');
     for (const [threads, per] of [[prefixThreads, prefix], [mainThreads, main]] as const)
       for (let t = 0; t < threads; t++) {
         const g: Chunk[] = [];
@@ -37,7 +40,7 @@ export function inflateModel(data: Uint8Array): Uint8Array {
       }
   } else throw new Error('This data model uses a compression we do not know.');
   const total = groups.flat().reduce((n, c) => n + c.size, 0);
-  if (total > MAX_MODEL) throw new Error('This data model is too large to open here.');
+  if (total > MAX_MODEL || total > Math.max(64e6, data.length * 300)) throw new Error('This data model is too large to open here.');
   const out = new Uint8Array(total);
   let at = 0;
   for (const g of groups) {

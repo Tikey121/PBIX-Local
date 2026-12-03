@@ -57,6 +57,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
       if (c.TableID !== t.ID) continue;
       rows = Math.max(rows, segsOf(c).reduce((n, p) => n + p.segs.reduce((m, s) => m + s.rows, 0), 0));
     }
+    if (rows > 1e8) throw new Error('A table is too large to open here.');
     const read = (c: Row, type: ColumnType): ColumnData => {
       const codes = new Int32Array(rows).fill(-1);
       const parts = segsOf(c).filter(p => files.has(p.file));
@@ -91,6 +92,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
       isDate: str(t.DataCategory) === 'Time',
       dateColumn: colName(cols.find(c => c.IsKey && typeOf(c) === 'dateTime')) || undefined,
       description: opt(t.Description),
+      calculated: kind === 2,
       expression: kind === 2 ? opt(parts[0]?.QueryDefinition) : undefined,
       query: kind === 4 ? opt(parts[0]?.QueryDefinition) : undefined,
       mode: mode === 1 ? 'directQuery' : mode === 0 || mode === 2 ? 'import' : 'other',

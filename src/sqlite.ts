@@ -15,6 +15,7 @@ export class Sqlite {
     if (new TextDecoder().decode(b.subarray(0, 15)) !== 'SQLite format 3') throw new Error('The model description is not readable.');
     this.dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     const p = this.dv.getUint16(16);
+    if (p !== 1 && p < 512) throw new Error('The model description is damaged.');
     this.page = p === 1 ? 65536 : p;
     this.usable = this.page - b[20]!;
     this.text = new TextDecoder(['utf-8', 'utf-8', 'utf-16le', 'utf-16be'][this.dv.getUint32(56)] ?? 'utf-8');
@@ -49,13 +50,14 @@ export class Sqlite {
     return [v * 256 + this.b[o + 8]!, o + 9];
   }
 
-  private *rows(root: number, depth = 0): Generator<[number, Cell[]]> {
+  private *rows(root: number, depth = 0, seen = new Set<number>()): Generator<[number, Cell[]]> {
     const base = (root - 1) * this.page;
-    if (depth > MAX_DEPTH || root < 1 || base + this.page > this.b.length) throw new Error('The model description is damaged.');
+    if (depth > MAX_DEPTH || seen.has(root) || root < 1 || base + this.page > this.b.length) throw new Error('The model description is damaged.');
+    seen.add(root);
     const h = base + (root === 1 ? 100 : 0), type = this.b[h], n = this.dv.getUint16(h + 3);
     if (type === 5) {
-      for (let i = 0; i < n; i++) yield* this.rows(this.dv.getUint32(base + this.dv.getUint16(h + 12 + i * 2)), depth + 1);
-      yield* this.rows(this.dv.getUint32(h + 8), depth + 1);
+      for (let i = 0; i < n; i++) yield* this.rows(this.dv.getUint32(base + this.dv.getUint16(h + 12 + i * 2)), depth + 1, seen);
+      yield* this.rows(this.dv.getUint32(h + 8), depth + 1, seen);
     } else if (type === 13) {
       for (let i = 0; i < n; i++) {
         let o = base + this.dv.getUint16(h + 8 + i * 2), size: number, id: number;
@@ -69,7 +71,7 @@ export class Sqlite {
   private payload(o: number, size: number): Uint8Array {
     const max = this.usable - 35;
     if (size <= max) return this.b.subarray(o, o + size);
-    if (size > this.b.length) throw new Error('The model description is damaged.');
+    if (size > this.b.length || size < 0) throw new Error('The model description is damaged.');
     const min = Math.floor(((this.usable - 12) * 32) / 255) - 23;
     const k = min + ((size - min) % (this.usable - 4)), local = k <= max ? k : min;
     const out = new Uint8Array(size);

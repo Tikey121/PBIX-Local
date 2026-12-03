@@ -1,0 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { DateTime, Engine, type Value } from 'daxlang';
+import { readPbix } from '../../src/file.js';
+let cols = 0, good = 0, cells = 0, badCells = 0; const errs = new Map<string, string[]>();
+for (const f of process.argv.slice(2)) { let m; try { m = readPbix(readFileSync(f)).model; } catch {} if (!m) continue; const e = new Engine(m);
+  for (const t of m.tables) { for (const c of t.columns) if (c.kind === 'calculated' && c.expression) { cols++; const name = `${f.split('/').at(-1)} ${t.name}[${c.name}]`;
+      const step = Math.max(1, Math.floor(t.rows / 400)); let bad = 0, n = 0; const ex: string[] = [];
+      try { const d = c.data(), tab = e.store.tab(t.name), node = e.node(c.expression); const rows = Int32Array.from({ length: t.rows }, (_, i) => i); const tv = { cols: tab.cols.map(col => ({ name: col.name, col })), n: t.rows, get: (r: number, k: number) => tab.cols[k]!.value(r), base: { tab, rows } };
+        const ctx = new (await import('daxlang')).Ctx(); const t0 = performance.now(); (e as any).start(20000);
+        for (let r = 0; r < t.rows && performance.now() - t0 < 15000; r += step) { const v = (e as any).val(node, { ctx, frames: [{ tv, r }], vars: null, depth: 0, home: t.name }) as Value; const w = d.codes[r] < 0 ? null : d.dict[d.codes[r]]; n++;
+          const num = (x: Value) => x instanceof DateTime ? x.v : x; const a = num(v), b = num(w);
+          const same = a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b))) || (a === null && (b === '' )) || (b === null && a === '') || (typeof a === 'boolean' && Number(a) === b) || (typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()) || (typeof b === 'string' && String(a) === b) || (c.type === 'int' && typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 0.5);
+          if (!same) { bad++; if (ex.length < 2) ex.push(`row ${r}: ours ${JSON.stringify(v)} theirs ${JSON.stringify(w)}`); } }
+        cells += n; badCells += bad; if (!bad) good++; else console.log(bad, '/', n, name, c.type, c.expression.replace(/\s+/g, ' ').slice(0, 220), '\n    ', ex);
+      } catch (er) { const k = (er as Error).message; (errs.get(k) ?? errs.set(k, []).get(k)!).push(name + ' = ' + c.expression.replace(/\s+/g, ' ').slice(0, 160)); } }
+    if (t.expression) { try { const r = e.table(t.expression); cols++; const n = t.rows; if (r.rows.length !== n) console.log('TABLE', f.split('/').at(-1), t.name, 'rows', r.rows.length, 'vs', n, t.expression.replace(/\s+/g, ' ').slice(0, 160)); else { // compare as sets
+          const cs = t.columns.filter(c => c.kind === 'data').slice(0, r.columns.length); const key = (x: Value) => x === null ? '' : x instanceof DateTime ? 'd' + Math.round(x.v * 86400) : typeof x === 'number' ? 'n' + x.toPrecision(10) : String(x).toLowerCase(); const idx = cs.map(c => r.columns.findIndex(x => x.toLowerCase().endsWith(`[${c.name.toLowerCase()}]`))); const at = idx.every(i => i >= 0) ? idx : cs.map((_, i) => i);
+          const A = r.rows.map(x => at.map(i => key(x[i])).join('|')).sort(); const ds = cs.map(c => c.data()); const B = Array.from({ length: n }, (_, i) => ds.map(d => key(d.codes[i] < 0 ? null : d.dict[d.codes[i]])).join('|')).sort(); const bad = A.filter((x, i) => x !== B[i]).length; if (bad) console.log('TABLE', t.name, bad, 'of', n, 'differ', A[0], B[0], t.expression.replace(/\s+/g, ' ').slice(0, 120)); else good++; } } catch (er) { const k = (er as Error).message; (errs.get(k) ?? errs.set(k, []).get(k)!).push('TABLE ' + t.name + ' = ' + t.expression.replace(/\s+/g, ' ').slice(0, 160)); } } } }
+console.log({ cols, good, cells, badCells }); for (const [k, v] of errs) console.log(v.length, k, '\n   ', v.slice(0, 2).join('\n    '));

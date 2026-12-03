@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { unzipSync } from 'fflate';
 import { Engine } from 'daxlang';
-import { readModel } from '../src/model.js';
+import { readModel } from '../../src/model.js';
 const D = '/Users/nicolasclaverie/dev/pbix-ref/pbixray/data/';
 const m = readModel(unzipSync(readFileSync(D + 'work.pbix'), { filter: e => e.name === 'DataModel' }).DataModel), e = new Engine(m);
 console.log(m.relationships.map(r => `${r.fromTable}[${r.fromColumn}]->${r.toTable}[${r.toColumn}] ${r.active ? '' : 'inactive'}`));
