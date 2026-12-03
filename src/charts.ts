@@ -98,7 +98,7 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
   const fmt = stack === 'full' ? '0%' : main[0]?.format;
   if (o.horizontal) {
     const lw = Math.min(c.w * 0.4, Math.max(20, ...c.labels.map(l => textW(l))) + 8), axis = 18, t = ticks(lo, hi, Math.max(2, Math.floor((c.w - lw) / 80)));
-    const x0 = lw, x1 = c.w - 12, a = t[0], z = t.at(-1)!, X = (v: number) => x0 + ((v - a) / (z - a || 1)) * (x1 - x0);
+    const x0 = lw, x1 = c.w - 26, a = t[0], z = t.at(-1)!, X = (v: number) => x0 + ((v - a) / (z - a || 1)) * (x1 - x0);
     const rowH = Math.max(stack === 'none' ? 8 + 8 * bars.length : 18, (c.h - top - axis) / Math.max(1, n)), H = top + rowH * n + axis;
     root.setAttribute('viewBox', `0 0 ${c.w} ${H}`);
     root.setAttribute('height', String(Math.round(H)));

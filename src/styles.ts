@@ -11,7 +11,7 @@ const CSS = `
 .pv-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .pv-msg{padding:24px;margin:0}.pv-note{margin:0;padding:4px 12px;color:var(--pv-dim);font-size:12px;flex:none}
 .pv-stage{flex:1;min-height:0;overflow:auto;padding:8px;background:var(--pv-soft)}
-.pv-canvas{position:relative;margin:0 auto;background:#fff;color:#222;--pv-bg:#fff;--pv-fg:#222;--pv-dim:#666;--pv-line:#e2e2e2;--pv-soft:#f4f5f7;--pv-accent:#1a66c2;overflow:hidden}
+.pv-canvas{color-scheme:light;position:relative;margin:0 auto;background:#fff;color:#222;--pv-bg:#fff;--pv-fg:#222;--pv-dim:#666;--pv-line:#e2e2e2;--pv-soft:#f4f5f7;--pv-accent:#1a66c2;overflow:hidden}
 .pv-narrow{overflow:visible;background:none!important;display:flex;flex-direction:column;gap:8px}
 .pv-v{position:absolute;background:#fff;overflow:hidden;display:flex;flex-direction:column;padding:5px 6px;border-radius:3px}
 .pv-narrow .pv-v{position:relative;max-width:100%}.pv-plain,.pv-flat{background:none}.pv-narrow .pv-flat{background:#fff}.pv-plain{padding:0}
