@@ -3,6 +3,7 @@ import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type ChartData, type Dot, type Series } from './charts.js';
 import { readPbix, type PbixFile } from './file.js';
 import { drawMap, geographyOf } from './map.js';
+import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
 import { fieldOf, lit, slicerFilter, type Filter, type Json, type Page, type Visual } from './report.js';
 import type { PbixTable } from './model.js';
 import { EN, FR, type Strings } from './strings.js';
@@ -316,6 +317,45 @@ class View {
     return { missed: d.missed, cut: d.truncated };
   }
 
+  /** What makes the target go up: each group of each field against the rest. */
+  private influencers(v: Visual, box: HTMLElement, ctx: Ctx) {
+    const b = this.binding!, target = (v.roles.Target ?? [])[0];
+    if (!target) { box.append(h('p', { class: 'pv-small' }, this.s.noRows)); return { missed: 0, cut: false }; }
+    const raw = lit(v.objects?.keyDrivers?.[0]?.properties?.targetValue), tv = typeof raw === 'string' ? raw.replace(/^'(.*)'$/, '$1') : raw == null ? undefined : String(raw);
+    const seen = new Set<string>(), explain = (v.roles.ExplainBy ?? []).filter(p => { const k = JSON.stringify(p.field); if (seen.has(k)) return false; seen.add(k); return true; }).map(p => ({ field: p.field, label: p.label.replace(/^(Sum|Average|Count|Min|Max) of /, '') }));
+    let res: Influencers;
+    try { res = keyInfluencers(b, target.field, target.label, b.columnOf(target.field) ? tv : undefined, explain, ctx); } catch (e) { box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); return { missed: 0, cut: false }; }
+    const fmtTarget = b.formatOf(target.field), pct = res.kind === 'share';
+    const val = (n: number) => (pct ? `${(n * 100).toFixed(1)}%` : show(n, fmtTarget) || String(Number(n.toPrecision(4))));
+    const question = pct ? fill(this.s.kiShare, { target: res.target, value: res.targetValue ?? '' }) : fill(this.s.kiAverage, { target: res.target });
+    const left = h('div', { class: 'pv-kilist', role: 'list' }), right = h('div', { class: 'pv-kidetail' });
+    const pick = (x: Influence | undefined, btn?: HTMLElement) => {
+      for (const n of left.querySelectorAll('button')) n.setAttribute('aria-pressed', String(n === btn));
+      right.replaceChildren();
+      if (!x) return;
+      const parts = res.detail.get(x.field) ?? [];
+      right.append(h('p', { class: 'pv-small' }, fill(pct ? this.s.kiShareBy : this.s.kiAverageBy, { target: res.target, value: res.targetValue ?? '', field: x.field })));
+      const top = Math.max(...parts.map(p => Math.abs(p.value)), Math.abs(res.overall), 0);
+      for (const p of parts.slice(0, 15)) {
+        const bar = h('span', { class: 'pv-treebar' }), on = p.label === x.value;
+        bar.style.width = `${top ? Math.max(1, (Math.abs(p.value) / top) * 100) : 0}%`;
+        if (!on) bar.style.opacity = '0.45';
+        right.append(h('div', { class: 'pv-kirow' }, h('span', { class: 'pv-treelabel' }, p.label), h('span', { class: 'pv-treeval' }, val(p.value)), h('span', { class: 'pv-treetrack' }, bar)));
+      }
+      right.append(h('p', { class: 'pv-small' }, fill(this.s.kiOverall, { value: val(res.overall) })));
+    };
+    if (!res.list.length) left.append(h('p', { class: 'pv-small' }, this.s.kiNone));
+    for (const x of res.list) {
+      const btn: HTMLElement = h('button', { type: 'button', class: 'pv-kiitem', role: 'listitem', 'aria-pressed': 'false', onclick: () => pick(x, btn) },
+        h('span', {}, fill(this.s.kiWhen, { field: x.field, value: x.value })),
+        h('strong', {}, pct ? `${x.score.toFixed(2)}x` : `+${val(x.score)}`));
+      left.append(btn);
+    }
+    box.append(h('p', { class: 'pv-kiq' }, question), h('div', { class: 'pv-ki' }, left, right), h('p', { class: 'pv-small pv-dimtext' }, this.s.kiNote));
+    pick(res.list[0], left.querySelector('button') ?? undefined);
+    return { missed: 0, cut: false };
+  }
+
   /** A measure split by one field after another; a click opens a branch. */
   private decomposition(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[]) {
     const b = this.binding!, measure = (v.roles.Analyze ?? [])[0], expr = measure && b.expressionOf(measure.field), fmt = measure && b.formatOf(measure.field);
@@ -475,6 +515,7 @@ class View {
     const kind = AXIS[v.type];
     if (kind) return this.axis(v, box, w, ht, ctx, after, redraw, kind);
     if (MAPS.test(v.type) || (v.roles.latitude && v.roles.longitude)) { const r = this.mapVisual(v, box, w, ht, ctx, after, redraw); if (r) return r; }
+    if (v.type === 'keyDriversVisual') return this.influencers(v, box, ctx);
     if (v.type === 'decompositionTreeVisual') return this.decomposition(v, box, ctx, after);
     if (v.type === 'waterfallChart') {
       const d = b.data(v, ['Category'], ['Y'], ctx, after, { levels: 1, max: 500 });
