@@ -1,7 +1,8 @@
 import { Ctx, DateTime, DaxError, compare, type Value } from 'daxlang';
 import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.js';
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type RefLine, type ChartData, type Dot, type Series } from './charts.js';
-import { readPbix, type PbixFile } from './file.js';
+import { type PbixFile } from './file.js';
+import { openFile } from './open.js';
 import { drawMap, geographyOf } from './map.js';
 import { geocode, GEOCODER_HOST } from './places.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
@@ -19,6 +20,8 @@ export interface PbixViewOptions {
   onExport?: (name: string, data: Blob) => void;
   /** Asked before anything leaves the device: a web link, pictures, place lookups. True allows it. */
   allowOnline?: (what: 'link' | 'images' | 'places', hosts: string[]) => Promise<boolean>;
+  /** Makes the worker that reads the file (pbixview/worker), so the page stays responsive. */
+  worker?: () => Worker;
 }
 export interface PbixViewHandle { destroy(): void }
 
@@ -43,11 +46,12 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
   container.append(root);
   root.append(h('p', { class: 'pv-msg', role: 'status' }, s.opening));
   const view = new View(root, s, options);
+  let gone = false;
   // Let the message show before the work starts.
   const timer = setTimeout(() => {
-    try { view.open(readPbix(input.bytes)); } catch (e) { root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, `${s.cannotOpen} ${(e as Error).message}`)); }
+    openFile(input.bytes, options.worker).then(f => { if (!gone) view.open(f); }).catch(e => { if (!gone) root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, `${s.cannotOpen} ${(e as Error).message}`)); });
   }, 30);
-  return { destroy() { clearTimeout(timer); view.destroy(); root.remove(); } };
+  return { destroy() { gone = true; clearTimeout(timer); view.destroy(); root.remove(); } };
 }
 
 interface CellRules { by: Map<string, Json>; extra: { key: string; expression: string }[] }
