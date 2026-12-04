@@ -9,7 +9,7 @@ type Shapes = { features: Feature<Geometry, { name: string }>[]; byId: Map<strin
 let world: Promise<Shapes> | undefined, usa: Promise<Shapes> | undefined;
 async function load(kind: 'world' | 'usa'): Promise<Shapes> {
   const { feature } = await import('topojson-client');
-  const topo: any = kind === 'world' ? (await import('world-atlas/countries-50m.json', { with: { type: 'json' } })).default : (await import('us-atlas/states-10m.json', { with: { type: 'json' } })).default;
+  const topo: any = kind === 'world' ? (await import('world-atlas/countries-50m.json')).default : (await import('us-atlas/states-10m.json')).default;
   const fc = feature(topo, topo.objects[kind === 'world' ? 'countries' : 'states']) as unknown as FeatureCollection<Geometry, { name: string }>;
   const features = fc.features.filter(f => f.id !== '010');
   if (kind === 'world') addCountryNames(features.filter(f => f.id).map(f => ({ id: String(f.id), name: f.properties.name })));
