@@ -3,12 +3,14 @@ import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type RefLine, type ChartData, type Dot, type Series } from './charts.js';
 import { type PbixFile } from './file.js';
 import { openFile } from './open.js';
+import { Need, Remote } from './remote.js';
 import { drawMap, geographyOf } from './map.js';
-import { geocode, GEOCODER_HOST } from './places.js';
+import { geocode, GEOCODER_HOST, MOST_PLACES } from './places.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
 import { fieldOf, lit, slicerFilter, type Bookmark, type FieldExpr, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
-import type { PbixTable } from './model.js';
+import type { PbixModel, PbixTable } from './model.js';
+import { forecast } from './forecast.js';
 import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
@@ -37,6 +39,8 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, a: Attr = {}, ...kids:
   e.append(...kids.filter((x): x is Node | string => x != null));
   return e;
 }
+/** Errors that only mean the worker has yet to answer go on up, to draw again later. */
+const passOn = (e: unknown) => { if (e instanceof Need) throw e; };
 const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ''));
 
 export function createPbixView(container: HTMLElement, input: { bytes: Uint8Array; filename?: string }, options: PbixViewOptions = {}): PbixViewHandle {
@@ -49,7 +53,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
   let gone = false;
   // Let the message show before the work starts.
   const timer = setTimeout(() => {
-    openFile(input.bytes, options.worker).then(f => { if (!gone) view.open(f); }).catch(e => { if (!gone) root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, `${s.cannotOpen} ${(e as Error).message}`)); });
+    openFile(input.bytes, options.worker).then(r => { if (gone) r.worker?.terminate(); else view.open(r.file, r.worker); }).catch(e => { if (!gone) root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, `${s.cannotOpen} ${(e as Error).message}`)); });
   }, 30);
   return { destroy() { gone = true; clearTimeout(timer); view.destroy(); root.remove(); } };
 }
@@ -59,7 +63,9 @@ interface CellRules { by: Map<string, Json>; extra: { key: string; expression: s
 class View {
   private file!: PbixFile;
   private binding?: Binding;
+  private remote?: Remote;
   private roleChoice?: string;
+  private roleUser = '';
   /** What the person allowed to come from the web: picture hosts, and place lookups. */
   private allowed = { images: new Set<string>(), places: false };
   /** Picture hosts met on the page, asked about together. */
@@ -89,11 +95,13 @@ class View {
   private missedNote = h('p');
   constructor(private readonly root: HTMLElement, private readonly s: Strings, private readonly o: PbixViewOptions) {}
 
-  destroy() { for (const f of this.frames.splice(0)) f(); this.alive = false; this.observer?.disconnect(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
+  destroy() { this.remote?.destroy(); for (const f of this.frames.splice(0)) f(); this.alive = false; this.observer?.disconnect(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
 
-  open(file: PbixFile) {
+  open(file: PbixFile, worker?: Worker) {
     this.file = file;
     if (file.model) try { this.binding = new Binding(file.model); } catch (e) { file.modelError = (e as Error).message; }
+    const b = this.binding;
+    if (b && worker) this.remote = b.remote = new Remote(worker, () => b.engine); else worker?.terminate();
     const tabs: [string, () => void][] = [];
     if (file.report?.pages.length) tabs.push([this.s.pages, () => this.showPages()]);
     if (file.model || file.modelError || file.live) tabs.push([this.s.data, () => this.showData()]);
@@ -115,6 +123,20 @@ class View {
   }
 
   // ---- report pages
+
+  /** Draws a visual; when the worker has yet to answer, shows it is busy and draws again once it has. */
+  private offload(box: HTMLElement, run: () => void, tries = 0) {
+    const r = this.remote;
+    if (!r) { run(); return; }
+    const gen = r.gen;
+    r.drawing = true;
+    try { run(); } catch (e) {
+      if (!(e instanceof Need)) throw e;
+      box.replaceChildren(h('div', { class: 'pv-wait', role: 'status', 'aria-label': this.s.opening }));
+      const again = () => { if (this.alive && r.gen === gen && tries < 40) this.later(() => { box.replaceChildren(); this.offload(box, run, tries + 1); }); };
+      e.wait.then(again, () => undefined);
+    } finally { r.drawing = false; }
+  }
 
   private stop() { this.queue = []; this.observer?.disconnect(); this.observer = undefined; }
   private later(f: () => void) {
@@ -162,6 +184,8 @@ class View {
     const user = h('input', { type: 'text', class: 'pv-select', 'aria-label': this.s.asUser, placeholder: this.s.asUser, hidden: true, onchange: () => apply() }) as HTMLInputElement;
     const pick = h('select', { class: 'pv-select', 'aria-label': this.s.viewAs, onchange: () => apply() }, h('option', { value: '' }, this.s.everyone), ...roles.map((r, i) => h('option', { value: String(i) }, r.name))) as HTMLSelectElement;
     const apply = () => {
+      this.roleChoice = pick.value;
+      this.roleUser = user.value;
       const i = pick.value === '' ? -1 : Number(pick.value);
       user.hidden = !wantsUser(i);
       warn.textContent = '';
@@ -170,8 +194,7 @@ class View {
       this.picks = new Map();
       redraw();
     };
-    if (this.roleChoice) { pick.value = this.roleChoice; }
-    pick.addEventListener('change', () => { this.roleChoice = pick.value; });
+    if (this.roleChoice) { pick.value = this.roleChoice; user.hidden = !wantsUser(Number(pick.value)); user.value = this.roleUser; }
     return [h('label', { class: 'pv-rolebar' }, this.s.viewAs, ' ', pick, user, warn)];
   }
 
@@ -189,6 +212,7 @@ class View {
 
   private drawPage(p: Page, stage: HTMLElement) {
     this.queue = [];
+    this.remote?.cancel();
     for (const f of this.frames.splice(0)) f();
     if (this.pageSeen !== p.name) { this.pageSeen = p.name; this.picks = new Map(); }
     const width = stage.clientWidth || 800, narrow = width < 620, scale = narrow ? 1 : Math.min(1.4, width / p.w);
@@ -241,7 +265,7 @@ class View {
         box.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.follow(l); } });
       }
       if (v.tooltipPage) this.tooltips(box, v, p);
-      if (plain) { try { this.drawPlain(v, inner, scale, p); } catch { /* left empty */ } } else this.later(() => this.drawVisual(v, p, inner, Math.max(20, w - 12), Math.max(20, bh - 10), () => this.drawPage(p, stage)));
+      if (plain) this.offload(inner, () => { try { this.drawPlain(v, inner, scale, p); } catch (e) { passOn(e); } }); else this.later(() => this.offload(inner, () => this.drawVisual(v, p, inner, Math.max(20, w - 12), Math.max(20, bh - 10), () => this.drawPage(p, stage))));
     }
     stage.replaceChildren(this.missedNote, top, canvas);
   }
@@ -262,7 +286,7 @@ class View {
       if (label === shown) { if (this.tip) this.place(this.tip, e); return; }
       clearTimeout(timer);
       timer = window.setTimeout(() => {
-        const all = b.engine.query([ref], [], new Ctx(), { max: 5000 }).rows.map(r => r[0]), val = all.find(x => (show(x, b.col(ref)?.format) || '(blank)') === label);
+        const all = b.query([ref], [], new Ctx(), { max: 5000 }).rows.map(r => r[0]), val = all.find(x => (show(x, b.col(ref)?.format) || '(blank)') === label);
         if (val === undefined) return;
         this.tip?.remove();
         shown = label;
@@ -275,9 +299,9 @@ class View {
         this.tip = panel;
         this.place(panel, e);
         // Drawn now, with this point picked, then the page's own picks put back.
-        const saved = this.picks;
-        this.picks = new Map([...saved, [pickKey(ref), [val]]]);
-        try {
+        const tipPicks: Picks = new Map([...this.picks, [pickKey(ref), [val]]]);
+        const as = (f: () => void) => () => { const saved = this.picks; this.picks = tipPicks; try { f(); } finally { this.picks = saved; } };
+        {
           for (const x of page.visuals) {
             if (x.hidden || x.type === 'group') continue;
             const plain = /^(shape|basicShape|image|textbox|actionButton)$/.test(x.type), w = x.w * scale, ht = x.h * scale;
@@ -286,9 +310,9 @@ class View {
             const inner = h('div', { class: 'pv-inner' });
             vb.append(inner);
             canvas.append(vb);
-            if (plain) { try { this.drawPlain(x, inner, scale, page); } catch { /* left empty */ } } else this.drawVisual(x, page, inner, Math.max(20, w - 8), Math.max(20, ht - 8), () => {});
+            this.offload(inner, as(() => { if (plain) { try { this.drawPlain(x, inner, scale, page); } catch (e) { passOn(e); } } else this.drawVisual(x, page, inner, Math.max(20, w - 8), Math.max(20, ht - 8), () => {}); }));
           }
-        } finally { this.picks = saved; }
+        }
       }, 350);
     });
     void p;
@@ -411,9 +435,9 @@ class View {
     if (!x) return '';
     try {
       const { ctx } = b.context([...this.reportFilters(), ...this.pageFilters(page), ...this.saved(page)], this.picks);
-      const val = b.engine.scalar(x, ctx, 3000);
+      const val = b.scalar(x, ctx, 3000);
       return show(val, field ? b.formatOf(field) : undefined);
-    } catch { return ''; }
+    } catch (e) { passOn(e); return ''; }
   }
 
   private image(name: string): string | undefined {
@@ -442,7 +466,7 @@ class View {
       const { ctx, after, missed } = this.binding.context(filters, picks);
       // A title a measure works out, in the visual's own filters.
       const head = box.parentElement?.querySelector(':scope > .pv-title'), te = v.titleExpr && this.binding.expressionOf(v.titleExpr);
-      if (head && te && v.titleShown !== false) { const r = this.binding.engine.query([], [{ name: 't', expression: te }], ctx); head.textContent = r.errors[0] ? v.title ?? '' : show(r.rows[0]?.[0] ?? null); }
+      if (head && te && v.titleShown !== false) { const r = this.binding.query([], [{ name: 't', expression: te }], ctx); head.textContent = r.errors[0] ? v.title ?? '' : show(r.rows[0]?.[0] ?? null); }
       // A chart picked in another chart shows the picked part over its faded whole.
       this.hl = undefined;
       const others = [...picks.keys()].filter(k => this.pickFrom.has(k) && this.pickFrom.get(k) !== v.id);
@@ -459,7 +483,7 @@ class View {
       // Said once for the page, not on every visual.
       if (missed + r.missed) this.missedNote.hidden = false;
       if (r.cut) note = this.s.cut;
-    } catch (e) {
+    } catch (e) { passOn(e);
       if (!(e instanceof DaxError) && !(e instanceof RangeError)) console.error(e);
       box.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message })));
     }
@@ -523,15 +547,24 @@ class View {
         if (!geo && !hasPoints) {
           // Looked up online once allowed; until then, a message with a button that asks.
           const place = async () => {
-            holder.replaceChildren(h('p', { class: 'pv-small' }, fill(this.s.placing, { n: Math.min(50, places.length) })));
-            try {
-              const at = await geocode(places, undefined, 50, this.placeContext(pi >= 0 ? d.groups[pi].ref : undefined, ctx));
+            const n = Math.min(MOST_PLACES, places.length), status = h('p', { class: 'pv-small', role: 'status' }, fill(this.s.placing, { done: 0, n }));
+            holder.replaceChildren(status);
+            const ref = pi >= 0 ? d.groups[pi].ref : undefined, context = this.placeContext(ref, ctx);
+            const paint = async (at: Map<string, [number, number] | null>, done: boolean) => {
               for (const s of spots) { const ll = s.place ? at.get(s.place) : undefined; if (ll) { s.lat = ll[0]; s.lon = ll[1]; } }
-              const missing = places.filter(x => at.get(x) === null);
-              const svg = await drawMap(spots.filter(s => s.lat != null), { w, h: ht - (missing.length ? 20 : 0), filled: false, colors: this.colors(), geo: null });
+              const missing = places.filter(x => at.get(x) === null), lines = (missing.length ? 20 : 0) + (done && places.length > n ? 20 : 0) + (done ? 0 : 20);
+              const svg = await drawMap(spots.filter(s => s.lat != null), { w, h: ht - lines, filled: false, colors: this.colors(), geo: null });
               if (!this.alive) return;
               holder.replaceChildren(svg);
+              if (!done) holder.append(status);
               if (missing.length) holder.append(h('p', { class: 'pv-small' }, fill(this.s.notFound, { list: missing.slice(0, 8).join(', ') + (missing.length > 8 ? '…' : '') })));
+              if (done && places.length > n) holder.append(h('p', { class: 'pv-small' }, fill(this.s.placesCut, { n, all: places.length })));
+            };
+            try {
+              // Drawn as places come in, every few seconds.
+              let drawn = Date.now();
+              const at = await geocode(places, (k, sofar) => { status.textContent = fill(this.s.placing, { done: k, n }); if (Date.now() - drawn > 4000) { drawn = Date.now(); void paint(sofar, false); } }, MOST_PLACES, context);
+              await paint(at, true);
             } catch (e) { holder.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(this.s.placeFailed, { why: (e as Error).message }))); }
           };
           if (this.allowed.places) { void place(); return; }
@@ -556,11 +589,11 @@ class View {
     const wider = [...(own === 'PostalCode' ? ['City'] : []), 'StateOrProvince', 'Country'].flatMap(cat => t?.columns.filter(c => c.category === cat && c.name !== ref.column).slice(0, 1) ?? []);
     if (!wider.length) return out;
     try {
-      for (const r of b.engine.query([ref, ...wider.map(c => ({ table: ref.table, column: c.name }))], [], ctx, { max: 2000 }).rows) {
+      for (const r of b.query([ref, ...wider.map(c => ({ table: ref.table, column: c.name }))], [], ctx, { max: 2000 }).rows) {
         const k = show(r[0]);
         if (!out.has(k)) out.set(k, r.slice(1).filter(x => x !== null && x !== '').map(x => show(x)).join(', '));
       }
-    } catch { /* no context */ }
+    } catch (e) { passOn(e); /* no context */ }
     return out;
   }
 
@@ -640,7 +673,7 @@ class View {
       if (!q) return;
       const asked = this.ask(q);
       if (!asked) { out.append(h('p', { class: 'pv-small' }, this.s.qnaNone)); return; }
-      try { this.render(asked, out, w, Math.max(60, ht - 44), ctx, after, redraw, page); } catch (e) { out.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
+      try { this.render(asked, out, w, Math.max(60, ht - 44), ctx, after, redraw, page); } catch (e) { passOn(e); out.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
     };
     input.addEventListener('keydown', e => { if (e.key === 'Enter') answer(); });
     input.addEventListener('search', answer);
@@ -693,7 +726,7 @@ class View {
           const share = total > 0 && (top[1] as number) > 0 ? ` (${Math.round(((top[1] as number) / total) * 100)}%)` : '';
           lines.push(fill(this.s.narrTop, { what: m.label, by: d.groups[0].label, top: show(top[0], d.groups[0].format) || '(blank)', value: show(top[1], m.format), share, low: show(low[0], d.groups[0].format) || '(blank)', lowValue: show(low[1], m.format) }));
         }
-      } catch { /* left out of the summary */ }
+      } catch (e) { passOn(e); /* left out of the summary */ }
     }
     box.append(...(lines.length ? lines.map(l => h('p', { class: 'pv-para pv-narr' }, l)) : [h('p', { class: 'pv-small' }, this.s.noRows)]), h('p', { class: 'pv-small pv-dimtext' }, this.s.narrNote));
     return { missed: 0, cut: false };
@@ -706,7 +739,7 @@ class View {
     const raw = lit(v.objects?.keyDrivers?.[0]?.properties?.targetValue), tv = typeof raw === 'string' ? raw.replace(/^'(.*)'$/, '$1') : raw == null ? undefined : String(raw);
     const seen = new Set<string>(), explain = (v.roles.ExplainBy ?? []).filter(p => { const k = JSON.stringify(p.field); if (seen.has(k)) return false; seen.add(k); return true; }).map(p => ({ field: p.field, label: p.label.replace(/^(Sum|Average|Count|Min|Max) of /, '') }));
     let res: Influencers;
-    try { res = keyInfluencers(b, target.field, target.label, b.columnOf(target.field) ? tv : undefined, explain, ctx); } catch (e) { box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); return { missed: 0, cut: false }; }
+    try { const args = [target.field, target.label, b.columnOf(target.field) ? tv : undefined, explain, ctx] as const; res = b.off('influencers', [...args], () => keyInfluencers(b, ...args)); } catch (e) { passOn(e); box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); return { missed: 0, cut: false }; }
     const fmtTarget = b.formatOf(target.field), pct = res.kind === 'share';
     const val = (n: number) => (pct ? `${(n * 100).toFixed(1)}%` : show(n, fmtTarget) || String(Number(n.toPrecision(4))));
     const question = pct ? fill(this.s.kiShare, { target: res.target, value: res.targetValue ?? '' }) : fill(this.s.kiAverage, { target: res.target });
@@ -754,7 +787,7 @@ class View {
       path.push(val instanceof Date ? new DateTime(val.getTime() / 86400000 + 25569) : (val as Value));
       n = next;
     }
-    const value = (c: Ctx) => { const r = b.engine.query([], [{ name: 'v', expression: expr }], c); if (r.errors[0]) throw new DaxError(r.errors[0]); return r.rows[0]?.[0] ?? null; };
+    const value = (c: Ctx) => { const r = b.query([], [{ name: 'v', expression: expr }], c); if (r.errors[0]) throw new DaxError(r.errors[0]); return r.rows[0]?.[0] ?? null; };
     const tree = h('div', { class: 'pv-tree' });
     const draw = (open: Value[]) => {
       tree.replaceChildren();
@@ -764,7 +797,7 @@ class View {
       tree.append(rootCol);
       for (let k = 0; k <= open.length && k < fields.length; k++) {
         if (k === open.length && k > 0) break;
-        const f = fields[k], ref = b.columnOf(f.field)!, res = b.engine.query([ref], [{ name: 'v', expression: expr }], c, { max: 2000 });
+        const f = fields[k], ref = b.columnOf(f.field)!, res = b.query([ref], [{ name: 'v', expression: expr }], c, { max: 2000 });
         const rows = res.rows.filter(r => r[1] !== null).sort((x, y) => (toNum(y[1]) ?? 0) - (toNum(x[1]) ?? 0)), top = Math.max(...rows.map(r => Math.abs(toNum(r[1]) ?? 0)), 0);
         const col = h('div', { class: 'pv-treecol' }, h('div', { class: 'pv-treehead' }, f.label));
         for (const r of rows.slice(0, 12)) {
@@ -782,7 +815,7 @@ class View {
       return h('button', { type: 'button', class: 'pv-treenode', title: `${label}: ${show(val, fmt)}`, 'aria-pressed': String(on), onclick: click }, h('span', { class: 'pv-treelabel' }, label), h('span', { class: 'pv-treeval' }, show(val, fmt)), h('span', { class: 'pv-treetrack' }, bar));
     };
     void after;
-    try { draw(path); } catch (e) { box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); return { missed: 0, cut: false }; }
+    try { draw(path); } catch (e) { passOn(e); box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); return { missed: 0, cut: false }; }
     box.append(tree);
     return { missed: 0, cut: false };
   }
@@ -791,9 +824,9 @@ class View {
     try {
       // A column ordered by another, as month names by month numbers, sorts by that one.
       const sortBy = this.binding!.col(by)?.sortBy, col = sortBy ? sortBy : by.column;
-      const q = (t: string) => `'${t.replace(/'/g, "''")}'`, r = this.binding!.engine.query([cat], [{ name: 'o', expression: `MIN(${q(by.table)}[${col.replace(/]/g, ']]')}])` }], ctx);
+      const q = (t: string) => `'${t.replace(/'/g, "''")}'`, r = this.binding!.query([cat], [{ name: 'o', expression: `MIN(${q(by.table)}[${col.replace(/]/g, ']]')}])` }], ctx);
       return r.errors[0] ? undefined : new Map(r.rows.map(x => [show(x[0]), x[1]]));
-    } catch { return undefined; }
+    } catch (e) { passOn(e); return undefined; }
   }
 
   private colors(): string[] { return this.file.report!.theme.length ? this.file.report!.theme : PALETTE; }
@@ -811,7 +844,7 @@ class View {
         const look = this.looker(d.rows, d.extra).at;
         // A card may show a column: its one value.
         const single = v.type === 'card' ? Object.values(v.roles).flat().map(x => b.columnOf(x.field)).find(x => x) : undefined;
-        if (single && !d.measures.length) { const t = b.engine.query([single], [], ctx, { max: 2 }); box.append(h('div', { class: 'pv-card' }, h('div', { class: 'pv-value' }, t.rows.length === 1 ? show(t.rows[0][0], b.col(single)?.format) : t.rows.length ? show(t.rows[0][0]) : ''))); return done(d); }
+        if (single && !d.measures.length) { const t = b.query([single], [], ctx, { max: 2 }); box.append(h('div', { class: 'pv-card' }, h('div', { class: 'pv-value' }, t.rows.length === 1 ? show(t.rows[0][0], b.col(single)?.format) : t.rows.length ? show(t.rows[0][0]) : ''))); return done(d); }
         const wrap = h('div', { class: 'pv-cards' });
         const size = Math.max(13, Math.min(40, ht * (v.type === 'card' ? 0.4 : 0.3) / Math.max(1, v.type === 'multiRowCard' ? Math.min(3, d.rows.length) : 1), (w / Math.max(1, v.type === 'card' ? 1 : d.measures.length)) / 5));
         if (!d.rows.length) d.rows.push([...d.groups.map(() => null), ...d.measures.map(() => null)]);
@@ -931,7 +964,7 @@ class View {
       // Behind a map there are often other visuals: the table waits to be asked for.
       const open = h('button', { type: 'button', class: 'pv-link', onclick: () => {
         open.remove();
-        try { const d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 500 }); box.append(this.grid(d, proj.map(x => x.label))); } catch (e) { box.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
+        try { const d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 500 }); box.append(this.grid(d, proj.map(x => x.label))); } catch (e) { passOn(e); box.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
       } }, this.s.showData);
       box.append(open);
     }
@@ -969,7 +1002,7 @@ class View {
   private multiples(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, kind: AxisKind) {
     const b = this.binding!, p = v.roles.Rows!.find(x => b.columnOf(x.field))!, ref = b.columnOf(p.field)!;
     const layout = v.objects?.smallMultiplesLayout?.[0]?.properties ?? {}, most = Number(lit(layout.maxSmallMultiples?.expr ?? layout.maxSmallMultiples) ?? 0) || 9;
-    const vals = b.engine.query([ref], [], ctx, { max: 500 }).rows.map(r => r[0]).sort(b.sorter(ref)).slice(0, Math.min(most, 24));
+    const vals = b.query([ref], [], ctx, { max: 500 }).rows.map(r => r[0]).sort(b.sorter(ref)).slice(0, Math.min(most, 24));
     const cols = Math.max(1, Math.min(vals.length, Number(lit(layout.columnCount?.expr ?? layout.columnCount) ?? 0) || Math.ceil(Math.sqrt(vals.length * (w / Math.max(1, ht)))))), rows = Math.ceil(vals.length / cols);
     const cw = Math.max(80, w / cols - 6), ch = Math.max(70, ht / rows - 22);
     const grid = h('div', { class: 'pv-multi' });
@@ -982,7 +1015,7 @@ class View {
       try {
         const r = this.axis({ ...v, id: `${v.id}#${i}`, roles: { ...v.roles, Rows: [] } }, inner, cw, ch, b.engine.context([{ ...ref, values: [x] }], ctx), after, redraw, kind);
         missed = Math.max(missed, r.missed); cut ||= r.cut;
-      } catch (e) { inner.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); }
+      } catch (e) { passOn(e); inner.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); }
     });
     box.append(grid);
     return { missed, cut };
@@ -1053,12 +1086,25 @@ class View {
         for (const n of names) { const first = pr.rule && d.rows.find(r => compare(r[si], n) === 0); add(show(n, d.groups[si].format) || '(blank)', mi, r => compare(r[si], n) === 0, (first && colorOf(pr.rule, look(first), palette)) || col[series.length % col.length]); }
       } else add(m.label, mi, () => true, col[series.length % col.length]);
     });
+    const refs = this.refLines(v, series, refOfSeries, palette);
+    // A forecast carries the line on past the last category.
+    const fc = hasCat && !hasSer ? this.forecastOf(v) : undefined, first = series.find(s => s.line);
+    if (fc && first && kind.line === 'all') {
+      const n = labels.length, upto = n - Math.min(fc.ignore, n - 3), known = first.values.slice(0, upto).filter((x): x is number => x !== null);
+      const f = known.length === upto ? forecast(known, fc.length + n - upto, fc.confidence, fc.season) : undefined;
+      if (f) {
+        labels = [...labels, ...futureLabels(cats, fc.length, d.groups[0].format)];
+        for (const s of series) s.values = [...s.values, ...new Array<number | null>(fc.length).fill(null)];
+        const at = (list: number[]) => labels.map((_, i) => (i === upto - 1 ? known.at(-1)! : i >= upto ? list[i - upto] ?? null : null));
+        refs.push({ values: at(f.values), band: { lo: at(f.lo), hi: at(f.hi) }, color: first.color, label: this.s.forecast });
+      }
+    }
     const c: ChartData = { labels, series, w, h: ht, legend: hasSer || d.measures.length > 1 };
-    const o: BarOptions = { horizontal: kind.horizontal, stack: kind.stack, area: kind.area, labels: this.labelsOn(v), refs: this.refLines(v, series, refOfSeries, palette) };
+    const o: BarOptions = { horizontal: kind.horizontal, stack: kind.stack, area: kind.area, labels: this.labelsOn(v), refs };
     if (hasCat) {
       const key = pickKey(d.groups[0].ref), now = this.picks.get(key);
       if (now) o.picked = new Set(cats.map((x, i) => (now.some(n => compare(n, x) === 0) ? i : -1)).filter(i => i >= 0));
-      o.onPick = i => { if (now?.length === 1 && compare(now[0], cats[i]) === 0) { this.picks.delete(key); this.pickFrom.delete(key); } else { this.picks.set(key, [cats[i]]); this.pickFrom.set(key, v.id); } redraw(); };
+      o.onPick = i => { if (i >= cats.length) return; if (now?.length === 1 && compare(now[0], cats[i]) === 0) { this.picks.delete(key); this.pickFrom.delete(key); } else { this.picks.set(key, [cats[i]]); this.pickFrom.set(key, v.id); } redraw(); };
     }
     const chart = axisChart(c, o);
     if (this.drillOn && hasCat) { const go = this.drillOn; chart.addEventListener('dblclick', e => { const g = (e.target as Element).closest('g.pv-click') as SVGGElement | null; const i = g ? Number(g.dataset.i) : NaN; if (Number.isFinite(i)) go(cats[i]); }); }
@@ -1070,7 +1116,7 @@ class View {
     const b = this.binding!, p = Object.values(v.roles)[0]?.[0], ref = p && b.columnOf(p.field), col = ref && b.col(ref);
     if (!ref || !col) { box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
     void page;
-    const key = pickKey(ref), res = b.engine.query([ref], [], ctx, { max: 5000 }), fmt = col.format, c = b.sorter(ref), all = res.rows.map(r => r[0]);
+    const key = pickKey(ref), res = b.query([ref], [], ctx, { max: 5000 }), fmt = col.format, c = b.sorter(ref), all = res.rows.map(r => r[0]);
     all.sort(c);
     let now = this.picks.get(key);
     if (!now) now = this.savedChoice(v, ref, all);
@@ -1085,8 +1131,10 @@ class View {
     const mode = String(lit(v.objects?.data?.[0]?.properties?.mode) ?? ''), numeric = col.type === 'int' || col.type === 'double' || col.type === 'decimal';
     const horizontal = String(lit(v.objects?.general?.[0]?.properties?.orientation) ?? '0') === '1' || v.type === 'advancedSlicerVisual';
     if (/^Relative/.test(mode)) {
-      // "Last 12 months": said, not offered, as its dates move with the data.
-      wrap.append(h('p', { class: 'pv-small' }, relative(slicerFilter(v)) ?? this.s.notShown));
+      // "Last 12 months": said with the dates it keeps; not offered, as they move with the data.
+      head.querySelector('button')?.remove();
+      const f = slicerFilter(v), span = f && b.bounds(f), day = (x: Value) => show(x, col.format ?? 'yyyy-mm-dd');
+      wrap.append(h('p', { class: 'pv-small' }, relative(f) ?? this.s.notShown), ...(span ? [h('p', { class: 'pv-small pv-dimtext' }, `${day(span[0])} – ${day(span[1])}`)] : []));
       box.append(wrap);
       return { missed: 0, cut: false };
     }
@@ -1146,7 +1194,7 @@ class View {
       const t = input.value.trim().toLowerCase();
       this.typed.set(key, input.value);
       if (!t) this.picks.delete(key);
-      else { const all = b.engine.query([ref], [], ctx, { max: 20000 }).rows.map(r => r[0]); this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t))); }
+      else { const all = b.query([ref], [], ctx, { max: 20000 }).rows.map(r => r[0]); this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t))); }
       redraw();
     };
     input.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); });
@@ -1166,7 +1214,7 @@ class View {
       for (const r of ctx.visible(t)) on.add(show(col.value(r)));
       const chosen = all.filter(x => on.has(show(x)));
       return chosen.length < all.length ? chosen : undefined;
-    } catch { return undefined; }
+    } catch (e) { passOn(e); return undefined; }
   }
 
   /** Rules on a table's columns (colours, data bars, icons), by the column's query name, and what they need worked out. */
@@ -1209,6 +1257,15 @@ class View {
   }
 
   /** Constant lines, analytics lines (min, max, average...) and the trend line of a chart. */
+  /** The forecast asked for in the analytics pane, if shown. */
+  private forecastOf(v: Visual): { length: number; ignore: number; confidence: number; season?: number } | undefined {
+    const o = (v.objects?.forecast ?? []).find((x: Json) => lit(x.properties?.show?.expr ?? x.properties?.show) === true);
+    if (!o) return undefined;
+    const ps: Json[] = o.properties?.transform?.parameters ?? [], get = (name: string) => { const x = ps.find(p => p.Name === name); const n = Number(String(x?.Literal?.Value ?? '').replace(/[DLM]$/, '')); return x && Number.isFinite(n) ? n : undefined; };
+    const length = Math.min(500, get('ForecastLength') ?? 10);
+    return length > 0 ? { length, ignore: Math.max(0, get('IgnoreLast') ?? 0), confidence: get('ConfidenceLevel') ?? 0.95, season: get('Seasonality') } : undefined;
+  }
+
   private refLines(v: Visual, series: Series[], refs: string[], palette: string[]): RefLine[] {
     const out: RefLine[] = [], val = (x: Json) => lit(x?.expr ?? x), none = () => undefined;
     const on = (o: Json) => val(o.properties?.show) !== false;
@@ -1282,20 +1339,20 @@ class View {
     };
   }
 
-  private cell(x: Value, f?: string) {
-    // A picture written into the value itself (stars, sparklines); pictures on the web are not fetched.
-    if (typeof x === 'string' && /^https:\/\/\S+\.(png|jpe?g|gif|webp|svg|bmp)(\?\S*)?$/i.test(x)) return h('td', {}, this.webImage(x, 'pv-cellimg'));
+  private cell(x: Value, f?: string, category?: string) {
+    // A picture: a web address the model calls a picture, or one ending like a picture file; fetched once allowed.
+    if (typeof x === 'string' && (/^https:\/\/\S+\.(png|jpe?g|gif|webp|svg|bmp)(\?\S*)?$/i.test(x) || (category === 'ImageUrl' && /^https:\/\/\S+$/i.test(x)))) return h('td', {}, this.webImage(x, 'pv-cellimg'));
     if (typeof x === 'string' && /^data:image\/(svg\+xml|png|jpeg|gif|webp)[;,]/i.test(x)) return h('td', {}, h('img', { src: /^data:image\/svg\+xml;utf8,/i.test(x) ? `data:image/svg+xml,${encodeURIComponent(x.slice(x.indexOf(',') + 1))}` : x, alt: '', class: 'pv-cellimg' }));
     return h('td', typeof x === 'number' ? { class: 'pv-num' } : {}, show(x, f));
   }
 
   private grid(d: Data, order: string[], paint?: (td: HTMLElement, ref: string, row: Value[], own: number) => void, refOf?: (label: string) => string): HTMLElement {
-    const heads = [...d.groups.map((g, i) => ({ label: g.label, i, f: g.format, error: undefined as string | undefined })), ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, f: m.format, error: m.error }))];
+    const heads = [...d.groups.map((g, i) => ({ label: g.label, i, f: g.format, error: undefined as string | undefined, cat: g.category })), ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, f: m.format, error: m.error, cat: m.category }))];
     heads.sort((x, y) => order.indexOf(x.label) - order.indexOf(y.label));
     if (!d.rows.length) return h('p', { class: 'pv-small' }, this.s.noRows);
     return h('div', { class: 'pv-scroll', tabindex: 0 }, h('table', { class: 'pv-table' },
       h('thead', {}, h('tr', {}, ...heads.map(x => h('th', { scope: 'col', title: x.error ? fill(this.s.formulaFailed, { why: x.error }) : undefined }, x.label + (x.error ? ' !' : ''))))),
-      h('tbody', {}, ...d.rows.slice(0, 500).map(r => h('tr', {}, ...heads.map(x => { const td = this.cell(r[x.i], x.i >= d.groups.length ? this.fmtOf(d, x.i - d.groups.length, r) : x.f); paint?.(td, refOf?.(x.label) ?? '', r, x.i); return td; }))))));
+      h('tbody', {}, ...d.rows.slice(0, 500).map(r => h('tr', {}, ...heads.map(x => { const td = this.cell(r[x.i], x.i >= d.groups.length ? this.fmtOf(d, x.i - d.groups.length, r) : x.f, x.cat); paint?.(td, refOf?.(x.label) ?? '', r, x.i); return td; }))))));
   }
 
   private matrix(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[]) {
@@ -1346,7 +1403,7 @@ class View {
       try {
         const t = b.data({ ...v, roles: { ...v.roles, Rows: [], Columns: (v.roles.Columns ?? []).slice(0, 1) } }, hasCols ? ['Columns'] : [], ['Values'], ctx, after), by = new Map(t.rows.map(r => [hasCols ? show(r[0]) : '', r.slice(t.groups.length)]));
         body.append(h('tr', { class: 'pv-total' }, h('th', { scope: 'row' }, this.s.total), ...cols.flatMap(c => t.measures.map((x, i) => this.cell(by.get(hasCols ? show(c) : '')?.[i] ?? null, x.format)))));
-      } catch { /* no total */ }
+      } catch (e) { passOn(e); /* no total */ }
     } else for (const r of top.rows.slice(0, 1)) body.append(h('tr', {}, h('th', { scope: 'row' }, ''), ...cols.flatMap((c, j) => (hasCols ? top.rows.find(q => show(q[0]) === show(c)) ?? r : j ? r : r).slice(k).map((x, i) => this.cell(x, top.measures[i].format)))));
     table.append(head, body);
     box.append(h('div', { class: 'pv-scroll', tabindex: 0 }, table));
@@ -1356,7 +1413,8 @@ class View {
   // ---- data
 
   private showData() {
-    const m = this.file.model;
+    // What the role chosen in "view as" may see.
+    const b = this.binding, m = b && b.engine !== b.full ? b.engine.model as PbixModel : this.file.model;
     if (!m) { this.body.append(h('p', { class: 'pv-msg' }, this.file.modelError ?? this.s.noModel)); return; }
     const list = h('nav', { class: 'pv-side' }), main = h('div', { class: 'pv-main' });
     const pick = (t: PbixTable, btn: Element) => { for (const x of list.querySelectorAll('button')) x.setAttribute('aria-current', String(x === btn)); this.showTable(t, main); };
@@ -1364,7 +1422,7 @@ class View {
     const shown = m.tables.filter(t => !t.hidden && !t.auto), hidden = m.tables.filter(t => t.hidden || t.auto);
     list.append(...shown.map(button));
     if (hidden.length) list.append(h('details', {}, h('summary', {}, this.s.hiddenTables), ...hidden.map(button)));
-    this.body.append(h('div', { class: 'pv-split' }, list, main));
+    this.body.append(...this.roleBar(() => { this.body.replaceChildren(); this.showData(); }), h('div', { class: 'pv-split' }, list, main));
     const first = list.querySelector('button');
     if (first) first.click();
   }
@@ -1381,7 +1439,7 @@ class View {
       above.style.height = `${first * ROW}px`;
       below.style.height = `${(n - last) * ROW}px`;
       const rows: Node[] = [above];
-      for (let r = first; r < last; r++) rows.push(h('tr', { 'aria-rowindex': r + 2 }, h('td', { class: 'pv-rownum' }, (r + 1).toLocaleString()), ...cols.map((c, k) => this.cell(at(r, k), c.format))));
+      for (let r = first; r < last; r++) rows.push(h('tr', { 'aria-rowindex': r + 2 }, h('td', { class: 'pv-rownum' }, (r + 1).toLocaleString()), ...cols.map((c, k) => this.cell(at(r, k), c.format, c.category))));
       rows.push(below);
       body.replaceChildren(...rows);
     };
@@ -1432,9 +1490,9 @@ class View {
         if (!x) return;
         try {
           let v: Value;
-          try { v = b.engine.scalar(x, undefined, 10000); } catch (e) {
+          try { v = b.scalar(x, undefined, 10000); } catch (e) {
             if (!/table was given|is needed here/i.test((e as Error).message)) { if (!/^There is no|single value/.test((e as Error).message)) throw e; }
-            const t = b.engine.table(x, undefined, 10000);
+            const t = b.table(x, undefined, 10000);
             res.replaceChildren(h('div', { class: 'pv-scroll', tabindex: 0 }, h('table', { class: 'pv-table' }, h('thead', {}, h('tr', {}, ...t.columns.map(c => h('th', { scope: 'col' }, c)))), h('tbody', {}, ...t.rows.slice(0, 200).map(r => h('tr', {}, ...r.map(c => this.cell(c))))))), h('p', { class: 'pv-small' }, fill(s.rows, { n: t.rows.length.toLocaleString() })));
             return;
           }
@@ -1465,6 +1523,20 @@ class View {
 /** Visuals whose title Power BI shows unless it is switched off. */
 const UNITS = ['day', 'week', 'month', 'year'];
 /** "Last 12 months", from a relative date condition. */
+/** Labels for the categories a forecast adds: dates on by the same step, numbers too. */
+function futureLabels(cats: Value[], n: number, fmt?: string): string[] {
+  const last = cats.at(-1), prev = cats.at(-2);
+  if (last instanceof DateTime && prev instanceof DateTime) {
+    const gaps = cats.slice(1).map((x, i) => (x instanceof DateTime && cats[i] instanceof DateTime ? x.v - (cats[i] as DateTime).v : 0)).filter(g => g > 0).sort((a, b) => a - b), gap = gaps[gaps.length >> 1] ?? 1;
+    const months = gap >= 27 && gap <= 32 ? 1 : gap >= 88 && gap <= 93 ? 3 : gap >= 364 && gap <= 367 ? 12 : 0, d = last.date;
+    // Month ends stay month ends.
+    const y = d.getUTCFullYear(), m = d.getUTCMonth() + 1, end = d.getUTCDate() === new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return Array.from({ length: n }, (_, k) => show(months ? (end ? DateTime.of(y, m + months * (k + 1) + 1, 0) : DateTime.of(y, m + months * (k + 1), Math.min(d.getUTCDate(), 28))) : new DateTime(last.v + gap * (k + 1)), fmt));
+  }
+  if (typeof last === 'number' && typeof prev === 'number') return Array.from({ length: n }, (_, k) => show(last + (last - prev) * (k + 1), fmt));
+  return Array.from({ length: n }, (_, k) => `+${k + 1}`);
+}
+
 function relative(f: Filter | undefined): string | undefined {
   const text = JSON.stringify(f?.where ?? []), adds = [...text.matchAll(/"Amount":(-?\d+),"TimeUnit":(\d)/g)].map(m => [Number(m[1]), Number(m[2])] as const).filter(([n, u]) => !(u === 0 && Math.abs(n) === 1));
   const [n, u] = adds[0] ?? [];

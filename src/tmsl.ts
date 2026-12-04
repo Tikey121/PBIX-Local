@@ -40,7 +40,7 @@ export function modelFromTmsl(doc: J): PbixModel {
   const card = (x: unknown) => x === 'many';
   return {
     tables,
-    measures: m.tables.flatMap((t: J) => (t.measures ?? []).map((x: J) => ({ name: x.name, table: t.name, expression: text(x.expression) ?? '', format: x.formatString, hidden: !!x.isHidden, formatExpression: text(x.formatStringDefinition?.expression) }))),
+    measures: m.tables.flatMap((t: J) => (t.measures ?? []).map((x: J) => ({ name: x.name, table: t.name, expression: text(x.expression) ?? '', format: x.formatString, hidden: !!x.isHidden, category: x.dataCategory, formatExpression: text(x.formatStringDefinition?.expression) }))),
     calcGroups: m.tables.filter((t: J) => t.calculationGroup).flatMap((t: J) => {
       const col = tables.find(x => x.name === t.name)?.columns.find(c => c.type === 'string');
       if (!col) return [];
@@ -85,7 +85,7 @@ function tableOf(t: Obj): J {
   return {
     name: t.name, isHidden: 'isHidden' in t.props, dataCategory: t.props.dataCategory,
     columns: ch('column').map(c => ({ name: c.name, dataType: c.props.dataType, isHidden: 'isHidden' in c.props, formatString: c.props.formatString, sortByColumn: c.props.sortByColumn && unq(c.props.sortByColumn), type: c.value ? 'calculated' : undefined, expression: c.value, dataCategory: c.props.dataCategory })),
-    measures: ch('measure').map(c => ({ name: c.name, expression: c.value, formatString: c.props.formatString, isHidden: 'isHidden' in c.props, formatStringDefinition: c.props.formatStringDefinition ? { expression: c.props.formatStringDefinition } : undefined })),
+    measures: ch('measure').map(c => ({ name: c.name, expression: c.value, formatString: c.props.formatString, dataCategory: c.props.dataCategory, isHidden: 'isHidden' in c.props, formatStringDefinition: c.props.formatStringDefinition ? { expression: c.props.formatStringDefinition } : undefined })),
     calculationGroup: calcGroupOf(t),
     hierarchies: ch('hierarchy').map(h => ({ name: h.name, levels: h.children.filter(l => l.kind === 'level').map(l => ({ name: l.name, column: unq(l.props.column ?? l.name) })) })),
     partitions: ch('partition').map(p => ({ mode: p.props.mode, source: { type: /=\s*calculated/.test(p.value ?? '') || p.props.kind === 'calculated' ? 'calculated' : p.props.kind ?? 'm', expression: p.props.source ?? p.value } })),

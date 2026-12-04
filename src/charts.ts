@@ -67,7 +67,7 @@ function frame(c: ChartData): { root: SVGElement; top: number } {
 
 export type Stack = 'none' | 'stacked' | 'full';
 /** A line across the value axis: a constant, an average, a trend. */
-export interface RefLine { value?: number; color: string; label?: string; dash?: boolean; /** A trend: a value per category instead. */ values?: (number | null)[]; second?: boolean }
+export interface RefLine { value?: number; color: string; label?: string; dash?: boolean; /** A trend: a value per category instead. */ values?: (number | null)[]; second?: boolean; /** A forecast's confidence band, by category. */ band?: { lo: (number | null)[]; hi: (number | null)[] } }
 export interface BarOptions { horizontal?: boolean; stack?: Stack; area?: boolean; onPick?: (i: number) => void; picked?: Set<number>; labels?: boolean; refs?: RefLine[] }
 
 /** Columns, bars, lines, areas and their mixtures. */
@@ -97,6 +97,8 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
   let [lo, hi] = span(main.length ? main : c.series, bars.length > 0 && stack !== 'none');
   const same = bars.length ? lines.filter(s => !s.second) : [];
   if (same.length) { const [a, b] = span(same, false); lo = Math.min(lo, a); hi = Math.max(hi, b); }
+  // Forecasts and their bands stay inside the chart.
+  for (const r of o.refs ?? []) if (!r.second && r.band) for (const v of [...r.band.lo, ...r.band.hi]) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const fmt = stack === 'full' ? '0%' : main[0]?.format;
   if (o.horizontal) {
     const lw = Math.min(c.w * 0.4, Math.max(20, ...c.labels.map(l => textW(l))) + 8), axis = 18, t = ticks(lo, hi, Math.max(2, Math.floor((c.w - lw) / 80)));
@@ -179,6 +181,11 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
   }
   for (const r of o.refs ?? []) {
     const yy = r.second && t2.length ? Y2 : Y;
+    if (r.band) {
+      const up = r.band.hi.map((v, i): [number, number] | null => (v === null ? null : [x0 + band * (i + 0.5), yy(v)])).filter((p): p is [number, number] => !!p);
+      const down = r.band.lo.map((v, i): [number, number] | null => (v === null ? null : [x0 + band * (i + 0.5), yy(v)])).filter((p): p is [number, number] => !!p).reverse();
+      if (up.length) root.append(svg('path', { d: `M${[...up, ...down].map(p => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('L')}Z`, fill: r.color, 'fill-opacity': 0.15, stroke: 'none' }));
+    }
     if (r.values) { const pts = r.values.map((v, i): [number, number] | null => (v === null ? null : [x0 + band * (i + 0.5), yy(v)])); root.append(svg('path', { d: path(pts), fill: 'none', stroke: r.color, 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }, tip(r.label ?? ''))); continue; }
     if (r.value === undefined || r.value < a || r.value > z) continue;
     root.append(svg('line', { x1: x0, x2: x1, y1: yy(r.value), y2: yy(r.value), stroke: r.color, 'stroke-width': 1.5, ...(r.dash ? { 'stroke-dasharray': '4 3' } : {}) }, tip(r.label ?? '')));

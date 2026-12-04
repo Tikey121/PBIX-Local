@@ -1,25 +1,52 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Engine, Ctx } from 'daxlang';
-import { packFile } from '../src/open.js';
+import { openFile, packFile } from '../src/open.js';
 import { readPbix } from '../src/file.js';
+import { Binding } from '../src/bind.js';
+import { Need, Remote } from '../src/remote.js';
 
 const F = '/Users/nicolasclaverie/dev/pbix-corpus/AdventureWorks Sales.pbix';
 
+/** worker.ts run in this thread, behind a fake Worker. */
+async function fakeWorker(): Promise<() => Worker> {
+  const page: { onmessage: ((e: { data: unknown }) => void) | null } = { onmessage: null };
+  const inner = { onmessage: null as ((e: { data: unknown }) => void) | null, postMessage: (m: unknown) => setTimeout(() => page.onmessage?.({ data: structuredClone(m) }), 0) };
+  (globalThis as { self?: unknown }).self = inner;
+  await import('../src/worker.js');
+  const w = { set onmessage(f: ((e: { data: unknown }) => void) | null) { page.onmessage = f; }, onerror: null, terminate() {}, postMessage: (m: unknown) => setTimeout(() => inner.onmessage!({ data: structuredClone(m) }), 0) };
+  return () => w as unknown as Worker;
+}
+
 describe.skipIf(!existsSync(F))('opening in a worker', () => {
-  it('gives back the same tables and numbers', async () => {
-    const bytes = new Uint8Array(readFileSync(F));
-    const { msg, transfer } = packFile(bytes);
-    // What the worker posts must survive a structured clone.
-    const back = structuredClone(msg, { transfer });
-    expect('file' in back).toBe(true);
-    // Rebuild through the public path with a fake worker.
-    const { openFile } = await import('../src/open.js');
-    const fake = () => ({ set onmessage(f: (e: { data: unknown }) => void) { queueMicrotask(() => f({ data: structuredClone(packFile(bytes).msg) })); }, onerror: null, postMessage() {}, terminate() {} }) as unknown as Worker;
-    const got = await openFile(bytes, fake), ref = readPbix(bytes);
-    const q = 'SUMX(\'Sales\', \'Sales\'[Sales Amount])';
+  const bytes = new Uint8Array(readFileSync(F));
+  it('posts something that survives a structured clone', () => {
+    expect('file' in structuredClone(packFile(bytes).msg)).toBe(true);
+  });
+  it('gives back the same tables, numbers and visual data', async () => {
+    const { file: got, worker } = await openFile(bytes, await fakeWorker()), ref = readPbix(bytes);
+    const q = "SUMX('Sales', 'Sales'[Sales Amount])";
     expect(new Engine(got.model!).scalar(q, new Ctx())).toEqual(new Engine(ref.model!).scalar(q, new Ctx()));
     const dt = (m: typeof got) => m.model!.tables.find(t => t.name === 'Date')!.columns.find(c => c.type === 'dateTime')!.data().dict.slice(0, 3).map(String);
     expect(dt(got)).toEqual(dt(ref));
+    // Each visual of the first page, worked out in the worker and here.
+    const here = new Binding(ref.model!), b = new Binding(got.model!), r = new Remote(worker!, () => b.engine);
+    b.remote = r;
+    const ask = async <T>(f: () => T): Promise<T> => {
+      for (;;) { r.drawing = true; try { return f(); } catch (e) { if (!(e instanceof Need)) throw e; await e.wait; } finally { r.drawing = false; } }
+    };
+    let n = 0;
+    for (const v of got.report!.pages[0]!.visuals) {
+      const roles = Object.keys(v.roles);
+      if (!roles.length) continue;
+      const filters = [...got.report!.filters, ...got.report!.pages[0]!.filters, ...v.filters];
+      const c = await ask(() => b.context(filters, new Map())), c0 = here.context(filters, new Map());
+      expect(c.missed).toBe(c0.missed);
+      const d = await ask(() => b.data(v, roles, roles, c.ctx, c.after)), d0 = here.data(v, roles, roles, c0.ctx, c0.after);
+      expect(d.rows.map(x => x.map(String))).toEqual(d0.rows.map(x => x.map(String)));
+      n++;
+    }
+    expect(n).toBeGreaterThan(2);
+    r.destroy();
   });
 });

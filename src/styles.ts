@@ -9,7 +9,7 @@ const CSS = `
 .pv-tab,.pv-page{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;cursor:pointer;white-space:nowrap}
 .pv-tab[aria-selected=true],.pv-page[aria-current=true]{border-color:var(--pv-accent);font-weight:600}
 .pv-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.pv-msg{padding:24px;margin:0}.pv-note{margin:0;padding:4px 12px;color:var(--pv-dim);font-size:12px;flex:none}
+.pv-msg{padding:24px;margin:0}.pv-wait{height:100%;min-height:20px;border-radius:4px;background:linear-gradient(90deg,transparent,rgba(127,127,127,.12),transparent);background-size:200% 100%;animation:pv-wait 1.2s linear infinite}@keyframes pv-wait{from{background-position:100% 0}to{background-position:-100% 0}}@media (prefers-reduced-motion:reduce){.pv-wait{animation:none;background:rgba(127,127,127,.08)}}.pv-note{margin:0;padding:4px 12px;color:var(--pv-dim);font-size:12px;flex:none}
 .pv-stage{flex:1;min-height:0;overflow:auto;padding:8px;background:var(--pv-soft)}
 .pv-canvas{color-scheme:light;position:relative;margin:0 auto;background:#fff;color:#222;--pv-bg:#fff;--pv-fg:#222;--pv-dim:#666;--pv-line:#e2e2e2;--pv-soft:#f4f5f7;--pv-accent:#1a66c2;overflow:hidden}
 .pv-narrow{overflow:visible;background:none!important;display:flex;flex-direction:column;gap:8px}

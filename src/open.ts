@@ -21,23 +21,19 @@ function unpackDict(c: PackedColumn): Value[] {
   return (c.dict as (Value | { dt: number })[]).map(v => (v !== null && typeof v === 'object' && 'dt' in v ? new DateTime(v.dt) : v as Value));
 }
 
-/** In the worker: read the file and decode every column, ready to post. */
-export function packFile(bytes: Uint8Array): { msg: Packed; transfer: ArrayBuffer[] } {
+/** In the worker: read the file and decode every column, ready to post. The worker keeps its own copy, for formulas. */
+export function packFile(bytes: Uint8Array): { msg: Packed; file?: PbixFile } {
   let file: PbixFile;
-  try { file = readPbix(bytes); } catch (e) { return { msg: { error: (e as Error).message, locked: e instanceof Protected }, transfer: [] }; }
+  try { file = readPbix(bytes); } catch (e) { return { msg: { error: (e as Error).message, locked: e instanceof Protected } }; }
   const tables = file.model?.tables ?? [];
-  if (tables.reduce((n, t) => n + t.rows * t.columns.length, 0) > BUDGET) return { msg: { big: true }, transfer: [] };
-  const cols: PackedColumn[] = [], transfer: ArrayBuffer[] = [];
+  if (tables.reduce((n, t) => n + t.rows * t.columns.length, 0) > BUDGET) return { msg: { big: true } };
+  const cols: PackedColumn[] = [];
   for (const t of tables) for (const c of t.columns) {
-    try {
-      const d = c.data(), p = packDict(d.dict);
-      cols.push({ codes: d.codes, ...p });
-      transfer.push(d.codes.buffer as ArrayBuffer);
-      if (p.dict instanceof Float64Array) transfer.push(p.dict.buffer as ArrayBuffer);
-    } catch (e) { cols.push({ error: (e as Error).message }); }
-    (c as { data?: unknown }).data = undefined;
+    try { const d = c.data(); cols.push({ codes: d.codes, ...packDict(d.dict) }); } catch (e) { cols.push({ error: (e as Error).message }); }
   }
-  return { msg: { file, cols }, transfer };
+  // Posted as a copy: the functions stay behind.
+  const plain = { ...file, model: file.model && { ...file.model, tables: tables.map(t => ({ ...t, columns: t.columns.map(c => ({ ...c, data: undefined })) })) } } as unknown as PbixFile;
+  return { msg: { file: plain, cols }, file };
 }
 
 /** On the page: put the decoded columns back. */
@@ -51,21 +47,24 @@ function unpack(p: { file: PbixFile; cols: PackedColumn[] }): PbixFile {
   return p.file;
 }
 
-/** Reads the file in a worker when one is given, so the page stays responsive; on the page otherwise. */
-export function openFile(bytes: Uint8Array, worker?: () => Worker): Promise<PbixFile> {
+/**
+ * Reads the file in a worker when one is given, so the page stays responsive; on the page otherwise.
+ * The worker is handed back when it keeps the file, to work out formulas.
+ */
+export function openFile(bytes: Uint8Array, worker?: () => Worker): Promise<{ file: PbixFile; worker?: Worker }> {
   let w: Worker;
-  try { if (!worker) throw 0; w = worker(); } catch { return Promise.resolve().then(() => readPbix(bytes)); }
-  return new Promise<PbixFile>((resolve, reject) => {
-    const here = () => { try { resolve(readPbix(bytes)); } catch (e) { reject(e); } };
+  try { if (!worker) throw 0; w = worker(); } catch { return Promise.resolve().then(() => ({ file: readPbix(bytes) })); }
+  return new Promise((resolve, reject) => {
+    const here = () => { try { resolve({ file: readPbix(bytes) }); } catch (e) { reject(e); } };
     w.onmessage = (e: MessageEvent<Packed>) => {
-      w.terminate();
+      w.onmessage = null;
       const m = e.data;
-      if ('error' in m) reject(m.locked ? new Protected(m.error) : new Error(m.error));
-      else if ('big' in m) here();
-      else resolve(unpack(m));
+      if ('error' in m) { w.terminate(); reject(m.locked ? new Protected(m.error) : new Error(m.error)); }
+      else if ('big' in m) { w.terminate(); here(); }
+      else { w.onerror = null; resolve({ file: unpack(m), worker: m.file.model ? w : (w.terminate(), undefined) }); }
     };
     // A worker that cannot start: read on the page.
     w.onerror = ev => { ev.preventDefault?.(); w.terminate(); here(); };
-    w.postMessage(bytes);
+    w.postMessage({ open: bytes });
   });
 }

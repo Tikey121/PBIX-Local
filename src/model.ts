@@ -131,7 +131,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
   const fsd = db.table('FormatStringDefinition');
   const fmtById = new Map(fsd.map(f => [f.ID, opt(f.Expression)])), fmtOf = (id: unknown, objectId: unknown, type: number) => (id ? fmtById.get(id as Cell) : undefined) ?? opt(fsd.find(f => f.ObjectID === (objectId as typeof f.ObjectID) && Number(f.ObjectType) === type)?.Expression);
   const measures: Measure[] = db.table('Measure').map(m => ({
-    name: str(m.Name), table: tname(m.TableID), expression: str(m.Expression), format: opt(m.FormatString), hidden: !!m.IsHidden,
+    name: str(m.Name), table: tname(m.TableID), expression: str(m.Expression), format: opt(m.FormatString), hidden: !!m.IsHidden, category: opt(m.DataCategory),
     formatExpression: fmtOf(m.FormatStringDefinitionID, m.ID, 8),
   }));
   const items = db.table('CalculationItem');

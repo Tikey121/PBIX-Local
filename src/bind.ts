@@ -3,6 +3,7 @@ import { visualCalcs } from './calcs.js';
 import { Ctx, DateTime, DaxError, Engine, compare, type Value } from 'daxlang';
 import { fieldOf, literal, type FieldExpr, type Filter, type Json, type Visual } from './report.js';
 import type { PbixColumn, PbixModel } from './model.js';
+import type { Remote } from './remote.js';
 
 export interface ColumnRef { table: string; column: string }
 const q = (t: string) => `'${t.replace(/'/g, "''")}'`;
@@ -17,8 +18,8 @@ export type Picks = Map<string, Value[]>;
 export const pickKey = (c: ColumnRef) => `${c.table}\u0001${c.column}`;
 
 export interface Data {
-  groups: { label: string; ref: ColumnRef; format?: string }[];
-  measures: { label: string; role: string; format?: string; error?: string }[];
+  groups: { label: string; ref: ColumnRef; format?: string; category?: string }[];
+  measures: { label: string; role: string; format?: string; error?: string; category?: string }[];
   rows: Value[][];
   truncated: boolean;
 }
@@ -28,6 +29,10 @@ export class Binding {
   /** The engine with every row; `engine` may be a role's view of it. */
   readonly full: Engine;
   private readonly cols = new Map<string, PbixColumn>();
+  /** Time a visual's query may take. */
+  ms = VISUAL_MS;
+  /** Sends the work away while a visual is drawn (see remote.ts). */
+  remote?: Remote;
   constructor(readonly model: PbixModel) {
     this.engine = this.full = new Engine(model);
     for (const t of model.tables) for (const c of t.columns) this.cols.set(`${t.name}\u0001${c.name}`.toLowerCase(), c);
@@ -35,7 +40,13 @@ export class Binding {
   /** Show the data as a role sees it, or every row when no role is given. */
   viewAs(filters?: { table: string; expression: string }[], user?: string) {
     this.engine = filters ? this.full.secure(filters, user) : this.full;
+    this.remote?.reset({ viewAs: [filters, user] });
   }
+  /** Work done away from the page while drawing, if a worker is there. */
+  off<T>(op: string, args: unknown[], local: () => T): T { return this.remote ? this.remote.run(op, args, local) : local(); }
+  query(...a: Parameters<Engine['query']>) { return this.off('query', a, () => this.engine.query(...a)); }
+  scalar(...a: Parameters<Engine['scalar']>) { return this.off('scalar', a, () => this.engine.scalar(...a)); }
+  table(...a: Parameters<Engine['table']>) { return this.off('table', a, () => this.engine.table(...a)); }
   col(r: ColumnRef): PbixColumn | undefined { return this.cols.get(pickKey(r).toLowerCase()); }
 
   private params = new Map<string, number>();
@@ -82,6 +93,12 @@ export class Binding {
     if (!m) return undefined;
     return m.formatExpression || this.model.calcGroups?.some(g => g.items.some(i => i.formatExpression)) ? m.name : undefined;
   }
+  /** What a field holds, such as ImageUrl or WebUrl. */
+  categoryOf(f: FieldExpr): string | undefined {
+    if (f.kind === 'measure') return (this.model.measures.find(x => x.name === f.name) as { category?: string } | undefined)?.category;
+    if (f.kind === 'agg' || f.kind === 'column') return this.col({ table: f.table, column: f.name })?.category;
+    return undefined;
+  }
   /** A formula for a rule's input; a plain column gives its one value on the row. */
   ruleExpression(f: FieldExpr): string | undefined {
     if (f.kind === 'column') return this.col({ table: f.table, column: f.name }) ? `SELECTEDVALUE(${q(f.table)}${b(f.name)})` : undefined;
@@ -108,6 +125,10 @@ export class Binding {
 
   /** Filters in force. `missed` counts those we could not apply: a visual under one must say so. */
   context(filters: Filter[], picks: Picks, base?: Ctx): { ctx: Ctx; after: Filter[]; missed: number } {
+    if (this.remote) return this.off('context', [filters, picks, base], () => this.here(filters, picks, base));
+    return this.here(filters, picks, base);
+  }
+  private here(filters: Filter[], picks: Picks, base?: Ctx): { ctx: Ctx; after: Filter[]; missed: number } {
     let ctx = base ? base.clone() : new Ctx();
     const after: Filter[] = [];
     let missed = 0;
@@ -151,7 +172,7 @@ export class Binding {
   }
 
   test(c: Json, f: Filter): (v: Value) => boolean {
-    const value = (e: Json): Value => this.value(e);
+    const value = (e: Json): Value => this.value(e, f.from);
     const same = (x: Value, y: Value) => (x === null || y === null ? x === y || (x === null && y === '') || (y === null && x === '') : typeof x === 'string' || typeof y === 'string' ? String(x).toLowerCase() === String(y).toLowerCase() : compare(x, y) === 0);
     if (!c) throw new DaxError('no condition');
     if (c.Not) { const t = this.test(c.Not.Expression, f); return v => !t(v); }
@@ -178,24 +199,39 @@ export class Binding {
     throw new DaxError('unknown condition');
   }
 
-  private value(e: Json): Value {
-    // ScopedEval ("up to the last date") is refused: which filters it looks under is not known, so the visual is flagged.
+  /** The dates a "last 12 months" filter keeps, worked out now. */
+  bounds(f: Filter): [Value, Value] | undefined {
+    const c = f.where[0]?.Condition?.Between;
+    try { return c ? [this.value(c.LowerBound, f.from), this.value(c.UpperBound, f.from)] : undefined; } catch { return undefined; }
+  }
+
+  private value(e: Json, from: Record<string, string> = {}): Value {
+    if (e?.ScopedEval) {
+      // "Relative to the last date": a total over the whole model, such as the latest date in the data.
+      if (e.ScopedEval.Scope?.length) throw new DaxError('scoped value');
+      const x = this.expressionOf(fieldOf(e.ScopedEval.Expression, from));
+      if (!x) throw new DaxError('scoped value');
+      const v = this.engine.scalar(x, new Ctx(), 5000);
+      return v;
+    }
     if (e?.Literal) {
       const v = literal(e.Literal.Value);
       return v instanceof Date ? new DateTime(v.getTime() / 86400000 + 25569) : v;
     }
     if (e?.DateSpan) {
-      const v = this.value(e.DateSpan.Expression), u = e.DateSpan.TimeUnit;
+      const v = this.value(e.DateSpan.Expression, from), u = e.DateSpan.TimeUnit;
       if (!(v instanceof DateTime)) return v;
       const d = v.date;
       if (u === 0) return DateTime.of(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+      // Weeks start on Sunday, as in Power BI.
+      if (u === 1) return new DateTime(DateTime.of(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()).v - d.getUTCDay());
       if (u === 2) return DateTime.of(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
       if (u === 3) return DateTime.of(d.getUTCFullYear(), 1, 1);
       return v;
     }
     if (e?.Now) { const n = this.engine.now(); return new DateTime((n.getTime() - n.getTimezoneOffset() * 60000) / 86400000 + 25569); }
     if (e?.DateAdd) {
-      const v = this.value(e.DateAdd.Expression), n = e.DateAdd.Amount, u = e.DateAdd.TimeUnit;
+      const v = this.value(e.DateAdd.Expression, from), n = e.DateAdd.Amount, u = e.DateAdd.TimeUnit;
       if (!(v instanceof DateTime)) throw new DaxError('not a date');
       if (u === 0) return new DateTime(v.v + n);
       if (u === 1) return new DateTime(v.v + 7 * n);
@@ -210,16 +246,20 @@ export class Binding {
 
   /** Data of a visual: the columns in `by`, then every measure in `roles`. */
   data(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: { levels?: number; max?: number; extra?: { key: string; expression: string }[] } = {}): Data & { missed: number; extra: Record<string, number> } {
+    if (this.remote) return this.off('data', [v, by, roles, ctx, after, opts], () => this.compute(v, by, roles, ctx, after, opts));
+    return this.compute(v, by, roles, ctx, after, opts);
+  }
+  private compute(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: { levels?: number; max?: number; extra?: { key: string; expression: string }[] } = {}): Data & { missed: number; extra: Record<string, number> } {
     const groups: Data['groups'] = [], measures: Data['measures'] = [], exprs: { name: string; expression: string }[] = [];
     for (const r of by) {
       let list = (v.roles[r] ?? []).filter(p => this.columnOf(p.field));
       if (opts.levels !== undefined) list = list.slice(0, opts.levels);
       for (const p of list) { const ref = this.columnOf(p.field)!; const c = this.col(ref);
-        groups.push({ label: p.label, ref, format: c?.format ?? (c?.type === 'int' ? '0' : undefined) }); }
+        groups.push({ label: p.label, ref, format: c?.format ?? (c?.type === 'int' ? '0' : undefined), category: c?.category }); }
     }
     for (const r of roles) for (const p of v.roles[r] ?? []) {
       const expression = this.expressionOf(p.field);
-      if (expression) { measures.push({ label: p.label, role: r, format: this.formatOf(p.field) }); exprs.push({ name: p.label, expression }); }
+      if (expression) { measures.push({ label: p.label, role: r, format: this.formatOf(p.field), category: this.categoryOf(p.field) }); exprs.push({ name: p.label, expression }); }
     }
     // Visual calculations come after the measures, worked out over the rows below.
     const calcs: { label: string; expression: string }[] = [];
@@ -229,7 +269,7 @@ export class Binding {
     // Measures whose format is worked out row by row also bring their format along.
     const more: { key: string; expression: string; formatOf?: string }[] = [...(opts.extra ?? [])];
     measures.forEach((m, i) => { const name = this.dynamicFormat(exprs[i]!.expression); if (name) more.push({ key: `fmt:${i}`, expression: exprs[i]!.expression, formatOf: name }); });
-    const res = this.engine.query(groups.map(g => g.ref), [...exprs, ...extra.map(x => ({ name: 'f', expression: x.expression! })), ...more.map(x => ({ name: x.key, expression: x.expression, formatOf: x.formatOf, aside: true }))], ctx, { max: opts.max, ms: VISUAL_MS, keepEmpty: more.length > 0 && !exprs.length });
+    const res = this.engine.query(groups.map(g => g.ref), [...exprs, ...extra.map(x => ({ name: 'f', expression: x.expression! })), ...more.map(x => ({ name: x.key, expression: x.expression, formatOf: x.formatOf, aside: true }))], ctx, { max: opts.max, ms: this.ms, keepEmpty: more.length > 0 && !exprs.length });
     measures.forEach((m, i) => { m.error = res.errors[i]; });
     let rows = res.rows;
     if (calcs.length) {
