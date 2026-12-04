@@ -2,6 +2,7 @@ import { DateTime, parseFunction, type Column, type ColumnData, type ColumnType,
 import { abfFiles, inflateModel } from './abf.js';
 import { readDictionary, readIdf, readIdfMeta } from './columns.js';
 import { Sqlite, type Cell, type Row } from './sqlite.js';
+import { termsOf, type Term } from './qna.js';
 
 const TYPES: Record<number, ColumnType> = { 2: 'string', 6: 'int', 8: 'double', 9: 'dateTime', 10: 'decimal', 11: 'boolean', 17: 'binary' };
 
@@ -9,7 +10,7 @@ export interface PbixColumn extends Column { table: string; description?: string
 export interface PbixTable extends Table { columns: PbixColumn[]; description?: string; auto: boolean; expression?: string; query?: string; mode: 'import' | 'directQuery' | 'other' }
 export interface Hierarchy { table: string; name: string; levels: { name: string; column: string }[] }
 export interface Role { name: string; filters: { table: string; expression: string }[] }
-export interface PbixModel extends Model { tables: PbixTable[]; hierarchies: Hierarchy[]; expressions: { name: string; text: string }[]; roles: Role[] }
+export interface PbixModel extends Model { tables: PbixTable[]; hierarchies: Hierarchy[]; expressions: { name: string; text: string }[]; roles: Role[]; terms?: Term[] }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const opt = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
@@ -154,6 +155,8 @@ export function readModel(dataModel: Uint8Array): PbixModel {
     tables: outTables, measures, relationships: rels, hierarchies, roles, calcGroups,
     functions: db.table('Function').map(f => parseFunction(str(f.Name), str(f.Expression))),
     expressions: db.table('Expression').map(e => ({ name: str(e.Name), text: str(e.Expression) })),
+    // Words Power BI's Q&A takes for tables and fields.
+    terms: db.table('LinguisticMetadata').flatMap(r => termsOf(r.Content)),
   };
 }
 

@@ -2,6 +2,7 @@
 // and TMDL (a project's definition folder). Tables come out with no rows.
 import { parseFunction, type ColumnType, type Value } from 'daxlang';
 import type { Hierarchy, PbixColumn, PbixModel, PbixTable, Role } from './model.js';
+import { termsOf } from './qna.js';
 
 type J = any;
 const TYPES: Record<string, ColumnType> = { string: 'string', int64: 'int', double: 'double', dateTime: 'dateTime', decimal: 'decimal', boolean: 'boolean', binary: 'binary' };
@@ -40,6 +41,7 @@ export function modelFromTmsl(doc: J): PbixModel {
   const card = (x: unknown) => x === 'many';
   return {
     tables,
+    terms: (m.cultures ?? []).flatMap((c: J) => { const x = c?.linguisticMetadata?.content; return termsOf(typeof x === 'string' ? x : x ? JSON.stringify(x) : ''); }),
     measures: m.tables.flatMap((t: J) => (t.measures ?? []).map((x: J) => ({ name: x.name, table: t.name, expression: text(x.expression) ?? '', format: x.formatString, hidden: !!x.isHidden, category: x.dataCategory, formatExpression: text(x.formatStringDefinition?.expression) }))),
     calcGroups: m.tables.filter((t: J) => t.calculationGroup).flatMap((t: J) => {
       const col = tables.find(x => x.name === t.name)?.columns.find(c => c.type === 'string');
@@ -66,6 +68,7 @@ export function modelFromTmdl(files: Map<string, string>): PbixModel {
       if (obj.kind === 'table') model.tables.push(tableOf(obj));
       else if (obj.kind === 'relationship') model.relationships.push({ fromTable: split(obj.props.fromColumn)[0], fromColumn: split(obj.props.fromColumn)[1], toTable: split(obj.props.toColumn)[0], toColumn: split(obj.props.toColumn)[1], isActive: obj.props.isActive !== 'false', crossFilteringBehavior: obj.props.crossFilteringBehavior, fromCardinality: obj.props.fromCardinality ?? 'many', toCardinality: obj.props.toCardinality ?? 'one' });
       else if (obj.kind === 'expression') model.expressions.push({ name: obj.name, expression: obj.value });
+      else if (obj.kind === 'cultureInfo' || obj.kind === 'culture') for (const c of obj.children) { if (c.kind === 'linguisticMetadata' && c.value) (model.cultures ??= []).push({ name: obj.name, linguisticMetadata: { content: c.value } }); }
       else if (obj.kind === 'function') (model.functions ??= []).push({ name: obj.name, expression: obj.value ?? '' });
       else if (obj.kind === 'role') model.roles.push({ name: obj.name, tablePermissions: obj.children.filter(c => c.kind === 'tablePermission').map(c => ({ name: c.name, filterExpression: c.value })) });
     }
@@ -104,7 +107,7 @@ export function parseTmdl(src: string): Obj[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   const depth = (l: string) => { let d = 0; for (const c of l) { if (c === '\t') d++; else break; } return d; };
   const out: Obj[] = [], stack: { obj: Obj; d: number }[] = [];
-  const head = /^(table|column|measure|partition|relationship|hierarchy|level|expression|role|tablePermission|calculationGroup|calculationItem|function|annotation|changedProperty|cultureInfo|perspective|ref|model|database|dataSource|variation|linguisticMetadata)(?:\s+((?:'(?:[^']|'')*'|[^=\n])*?))?\s*(?:=\s*(.*))?$/;
+  const head = /^(table|column|measure|partition|relationship|hierarchy|level|expression|role|tablePermission|calculationGroup|calculationItem|function|annotation|changedProperty|cultureInfo|culture|perspective|ref|model|database|dataSource|variation|linguisticMetadata)(?:\s+((?:'(?:[^']|'')*'|[^=\n])*?))?\s*(?:=\s*(.*))?$/;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i], line = raw.trim();
     if (!line || line.startsWith('///') || line.startsWith('//')) continue;

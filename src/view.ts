@@ -8,9 +8,10 @@ import { drawMap, geographyOf } from './map.js';
 import { geocode, GEOCODER_HOST, MOST_PLACES } from './places.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
-import { fieldOf, lit, slicerFilter, type Bookmark, type FieldExpr, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
+import { fieldOf, lit, slicerFilter, type Bookmark, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
 import type { PbixTable } from './model.js';
 import { forecast } from './forecast.js';
+import { askModel } from './qna.js';
 import { tableCsv, tableRows, tableSizes } from './rows.js';
 import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
@@ -692,9 +693,13 @@ class View {
       out.replaceChildren();
       const q = input.value.trim();
       if (!q) return;
-      const asked = this.ask(q);
+      const asked = askModel(this.file.model!, q);
       if (!asked) { out.append(h('p', { class: 'pv-small' }, this.s.qnaNone)); return; }
-      try { this.render(asked, out, w, Math.max(60, ht - 44), ctx, after, redraw, page); } catch (e) { passOn(e); out.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
+      try {
+        // Values named in the question ("in Midwest") filter the answer.
+        const c = asked.filters.length ? this.binding!.context(asked.filters, new Map(), ctx) : { ctx, after: [] };
+        this.render(asked, out, w, Math.max(60, ht - 44), c.ctx, [...after, ...c.after], redraw, page);
+      } catch (e) { passOn(e); out.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
     });
     input.addEventListener('keydown', e => { if (e.key === 'Enter') answer(); });
     input.addEventListener('search', answer);
@@ -704,29 +709,6 @@ class View {
   }
 
   /** "revenue by region": the measures named, by the columns named after "by". */
-  private ask(q: string): Visual | undefined {
-    const m = this.file.model!, text = ` ${q.toLowerCase().replace(/[?!.,]/g, ' ')} `, [what, byPart = ''] = text.split(/\sby\s|\sper\s|\sfor each\s/);
-    // A name matches by its words: whole name first, then the share of its words in the question.
-    const words = (x: string) => x.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 3);
-    const score = (part: string, name: string) => {
-      if (part.includes(` ${name.toLowerCase()} `) || part.includes(` ${name.toLowerCase()}s `)) return 100 + name.length;
-      const ws = words(name), have = words(part);
-      if (!ws.length) return 0;
-      const hit = ws.filter(w => have.some(h => h === w || h === `${w}s` || `${h}s` === w)).length;
-      return hit ? (hit / ws.length) * 50 + hit : 0;
-    };
-    const find = (part: string, names: { name: string; f: FieldExpr }[]) => names.map(x => ({ x, s: score(part, x.name) })).filter(x => x.s > 0).sort((a, z) => z.s - a.s).map(x => x.x);
-    const measures = m.measures.filter(x => !x.hidden).map(x => ({ name: x.name, f: { kind: 'measure' as const, table: x.table, name: x.name } }));
-    const cols = m.tables.filter(t => !t.hidden && !t.auto).flatMap(t => t.columns.filter(c => !c.hidden).map(c => ({ name: c.name, f: { kind: 'column' as const, table: t.name, name: c.name } })));
-    const numericCols = m.tables.filter(t => !t.auto).flatMap(t => t.columns.filter(c => /int|double|decimal/.test(c.type)).map(c => ({ name: c.name, f: { kind: 'agg' as const, table: t.name, name: c.name, fn: 0 } })));
-    // Two values only when both are named in full; otherwise the best match.
-    const ms = ((m1) => m1.filter((x, i) => i === 0 || score(what, x.name) >= 100))(find(what, measures)), ys = ms.length ? ms : find(what, numericCols).slice(0, 1), gs = find(` ${byPart} `, cols).slice(0, 2);
-    if (!ys.length) return undefined;
-    const p = (x: { name: string; f: FieldExpr }) => ({ field: x.f, ref: x.name, label: x.name, active: true });
-    const roles = { Category: gs.slice(0, 1).map(p), Series: gs.slice(1).map(p), Y: ys.slice(0, 2).map(p) };
-    return { id: 'qna', type: gs.length ? 'clusteredBarChart' : 'card', x: 0, y: 0, w: 0, h: 0, z: 0, hidden: false, roles: gs.length ? roles : { Values: ys.slice(0, 2).map(p) }, sort: [], filters: [], objects: {}, container: {} };
-  }
-
   /** A summary of the page in plain sentences, from its own visuals. */
   private narrative(page: Page, box: HTMLElement, ctx: Ctx) {
     const b = this.binding!, lines: string[] = [];
