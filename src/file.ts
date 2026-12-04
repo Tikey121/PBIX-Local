@@ -3,6 +3,7 @@ import { readMashup, type MQuery } from './mashup.js';
 import { readModel, type PbixModel } from './model.js';
 import { decodeText, readReport, type Report } from './report.js';
 import { modelFromTmdl, modelFromTmsl } from './tmsl.js';
+import { fillCalculated } from './fill.js';
 
 export interface PbixFile {
   model?: PbixModel; modelError?: string; report?: Report; queries: MQuery[];
@@ -46,6 +47,7 @@ function fromParts(files: Map<string, Uint8Array>, noData?: PbixFile['noData']):
     try { out.model = modelFromTmsl(JSON.parse(decodeText(schema).replace(/^﻿/, ''))); out.noData ??= 'template'; } catch (e) { out.modelError = (e as Error).message; }
   }
   out.live = !part && !schema && !out.model;
+  if (out.noData && out.model && fillCalculated(out.model)) out.noData = undefined;
   try { out.report = readReport(files); } catch { /* shown as having no pages */ }
   if (out.model) {
     out.queries.push(...out.model.tables.filter(t => t.query).map(t => ({ name: t.name, text: t.query! })), ...out.model.expressions.map(e => ({ name: e.name, text: e.text })));
@@ -95,7 +97,7 @@ export function readProject(files: Map<string, Uint8Array>): PbixFile {
         for (const k of keys) if (k.startsWith(`${modelDir}definition/`) && /\.tmdl$/i.test(k)) tmdl.set(k, decodeText(get(k)!).replace(/^﻿/, ''));
         if (tmdl.size) {
           const out = fromParts(parts, noData);
-          try { out.model = modelFromTmdl(tmdl); out.live = false; out.queries.push(...out.model.tables.filter(t => t.query).map(t => ({ name: t.name, text: t.query! })), ...out.model.expressions.map(e => ({ name: e.name, text: e.text }))); } catch (e) { out.modelError = (e as Error).message; }
+          try { out.model = modelFromTmdl(tmdl); out.live = false; if (fillCalculated(out.model)) out.noData = undefined; out.queries.push(...out.model.tables.filter(t => t.query).map(t => ({ name: t.name, text: t.query! })), ...out.model.expressions.map(e => ({ name: e.name, text: e.text }))); } catch (e) { out.modelError = (e as Error).message; }
           return out;
         }
       }
