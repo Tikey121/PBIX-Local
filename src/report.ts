@@ -24,9 +24,24 @@ export interface Visual {
   container: Json;
   /** Which branches were open: decomposition trees and matrices. */
   expansion?: Json;
+  /** What a click on it does: a button, or a shape or picture with an action. */
+  link?: Link;
+  /** The report page shown as its tooltip. */
+  tooltipPage?: string;
 }
-export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string }
-export interface Report { pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array>; /** Custom visual packages by visual type. */ custom: Map<string, Uint8Array> }
+export interface Link { type: 'page' | 'bookmark' | 'back' | 'drillthrough' | 'url' | 'other'; target?: string; label?: string }
+export interface Bookmark {
+  name: string; title: string; group?: string;
+  page?: string;
+  /** Filters in force: the report's, then each page's. Undefined where the bookmark keeps none. */
+  reportFilters?: Filter[]; pageFilters: Map<string, Filter[]>;
+  /** Visuals shown or hidden, by page and visual id. */
+  display: Map<string, Map<string, boolean>>;
+  /** What slicers have chosen, by visual id. */
+  slicers: Map<string, Json>;
+}
+export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string; kind: 'page' | 'tooltip' | 'drillthrough'; /** Fields a drillthrough page takes from the page it is reached from. */ drill: FieldExpr[] }
+export interface Report { bookmarks: Bookmark[]; pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array>; /** Custom visual packages by visual type. */ custom: Map<string, Uint8Array> }
 
 const parseJson = (v: unknown): Json => { if (typeof v !== 'string') return v ?? undefined; try { return JSON.parse(v); } catch { return undefined; } };
 export function decodeText(b: Uint8Array): string {
@@ -72,8 +87,8 @@ function subOf(list: Json): Filter['sub'] {
   return { by: fieldOf(q.OrderBy[0].Expression, from), desc: q.OrderBy[0].Direction === 2, n: q.Top };
 }
 /** What was chosen in a slicer when the file was saved. */
-export function slicerFilter(v: Visual): Filter | undefined {
-  const f = v.objects?.general?.[0]?.properties?.filter?.filter, p = Object.values(v.roles)[0]?.[0];
+export function slicerFilter(v: Visual, raw?: Json): Filter | undefined {
+  const f = raw ?? v.objects?.general?.[0]?.properties?.filter?.filter, p = Object.values(v.roles)[0]?.[0];
   if (!f || !p) return undefined;
   return filtersOf([{ expression: undefined, filter: f }]).map(x => ({ ...x, field: p.field }))[0];
 }
@@ -130,12 +145,15 @@ export function readReport(files: Map<string, Uint8Array>): Report | undefined {
 function fromLayout(j: Json): Report | undefined {
   if (!Array.isArray(j?.sections)) return undefined;
   return {
-    images: new Map(), custom: new Map(), theme: [], filters: filtersOf(j.filters),
+    images: new Map(), custom: new Map(), theme: [], filters: filtersOf(j.filters), bookmarks: bookmarksOf(parseJson(j.config)?.bookmarks ?? []),
     pages: [...j.sections].sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0)).map((s: Json) => {
       const cfg = parseJson(s.config) ?? {};
       return {
         name: s.name ?? '', title: s.displayName ?? s.name ?? '', w: s.width ?? 1280, h: s.height ?? 720,
         hidden: cfg.visibility === 1, filters: filtersOf(s.filters), background: pageColor(cfg.objects),
+        // Tooltip pages are type 1; drillthrough pages keep their fields as filters made that way.
+        kind: cfg.type === 1 ? 'tooltip' as const : (parseJson(s.filters) ?? []).some((f: Json) => f?.howCreated === 5) ? 'drillthrough' as const : 'page' as const,
+        drill: (parseJson(s.filters) ?? []).filter((f: Json) => f?.howCreated === 5).map((f: Json) => fieldOf(f.expression)),
         visuals: (s.visualContainers ?? []).map((v: Json): Visual | null => {
           const c = parseJson(v.config);
           if (!c) return null;
@@ -154,11 +172,58 @@ function fromLayout(j: Json): Report | undefined {
             title: titleOf(sv?.vcObjects), titleShown: shownOf(sv?.vcObjects), roles,
             sort: (q?.OrderBy ?? []).map((o: Json) => ({ field: fieldOf(o.Expression, from), desc: o.Direction === 2 })),
             filters: filtersOf(v.filters), objects: sv?.objects ?? {}, container: sv?.vcObjects ?? {}, expansion: sv?.expansionStates,
+            link: linkOf(sv?.vcObjects), tooltipPage: tooltipOf(sv?.vcObjects),
           };
         }).filter((v: Visual | null) => v),
       };
     }),
   };
+}
+
+function linkOf(c: Json): Link | undefined {
+  const p = c?.visualLink?.[0]?.properties;
+  if (!p || lit(p.show) === false) return undefined;
+  const type = String(lit(p.type) ?? ''), label = typeof lit(p.tooltip) === 'string' ? String(lit(p.tooltip)) : undefined;
+  switch (type) {
+    case 'PageNavigation': return { type: 'page', target: String(lit(p.navigationSection) ?? ''), label };
+    case 'Bookmark': return { type: 'bookmark', target: String(lit(p.bookmark) ?? ''), label };
+    case 'Back': return { type: 'back', label };
+    case 'Drillthrough': return { type: 'drillthrough', target: String(lit(p.drillthroughSection) ?? ''), label };
+    case 'WebUrl': return { type: 'url', target: String(lit(p.webUrl) ?? ''), label };
+  }
+  return undefined;
+}
+function tooltipOf(c: Json): string | undefined {
+  const p = c?.visualTooltip?.[0]?.properties, s = lit(p?.section);
+  return lit(p?.show) !== false && typeof s === 'string' && s ? s : undefined;
+}
+
+/** Bookmarks, groups opened out; each keeps the name of its group. */
+function bookmarksOf(list: Json[], group?: string): Bookmark[] {
+  return (list ?? []).flatMap((b: Json): Bookmark[] => {
+    if (Array.isArray(b?.children)) return bookmarksOf(b.children, b.displayName);
+    const st = b?.explorationState, out: Bookmark = { name: b?.name ?? '', title: b?.displayName ?? b?.name ?? '', group, page: st?.activeSection, pageFilters: new Map(), display: new Map(), slicers: new Map() };
+    if (!st) return [out];
+    if (st.filters?.byExpr) out.reportFilters = filtersOf(st.filters.byExpr);
+    for (const [page, sec] of Object.entries<Json>(st.sections ?? {})) {
+      if (sec?.filters?.byExpr) out.pageFilters.set(page, filtersOf(sec.filters.byExpr));
+      const shown = new Map<string, boolean>();
+      for (const [id, vc] of Object.entries<Json>(sec?.visualContainers ?? {})) {
+        const sv = vc?.singleVisual ?? vc?.singleVisualGroup;
+        if (sv && b?.options?.suppressDisplay !== true) shown.set(id, sv.display?.mode !== 'hidden');
+        const f = vc?.singleVisual?.objects?.merge?.general?.[0]?.properties?.filter?.filter;
+        if (f) out.slicers.set(id, f);
+      }
+      out.display.set(page, shown);
+    }
+    return [out];
+  });
+}
+function definitionBookmarks(files: Map<string, Uint8Array>, read: (p: string) => Json): Bookmark[] {
+  const meta = read('Report/definition/bookmarks/bookmarks.json'), all = new Map<string, Json>();
+  for (const k of files.keys()) { const m = /^Report\/definition\/bookmarks\/([^/]+)\.bookmark\.json$/.exec(k); if (m) all.set(m[1], read(k)); }
+  const tree = (items: Json[]): Json[] => (items ?? []).map((i: Json) => (Array.isArray(i.children) ? { displayName: i.displayName, children: i.children.map((n: string) => all.get(n)).filter(Boolean) } : all.get(i.name))).filter(Boolean);
+  return bookmarksOf(meta?.items ? tree(meta.items) : [...all.values()]);
 }
 
 function pageColor(o: Json): string | undefined {
@@ -173,7 +238,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
   const order: string[] = meta?.pageOrder ?? [];
   ids.sort((a, b) => (order.indexOf(a) + 1 || 1e6) - (order.indexOf(b) + 1 || 1e6));
   return {
-    images: new Map(), custom: new Map(), theme: [], filters: filtersOf(rep?.filterConfig?.filters),
+    images: new Map(), custom: new Map(), theme: [], filters: filtersOf(rep?.filterConfig?.filters), bookmarks: definitionBookmarks(files, read),
     pages: ids.map(id => {
       const p = read(`${root}pages/${id}/page.json`) ?? {};
       const visuals: Visual[] = [];
@@ -192,9 +257,11 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
           hidden: !!v.isHidden, group: v.parentGroupName, title: titleOf(sv?.visualContainerObjects), titleShown: shownOf(sv?.visualContainerObjects), roles,
           sort: (sv?.query?.sortDefinition?.sort ?? []).map((s: Json) => ({ field: fieldOf(s.field), desc: s.direction === 'Descending' })),
           filters: filtersOf(v.filterConfig?.filters), objects: sv?.objects ?? {}, container: sv?.visualContainerObjects ?? {}, expansion: sv?.expansionStates,
+          link: linkOf(sv?.visualContainerObjects), tooltipPage: tooltipOf(sv?.visualContainerObjects),
         });
       }
-      return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), background: pageColor(p.objects), visuals };
+      const binding = p.pageBinding, kind = p.type === 'Tooltip' || binding?.type === 'Tooltip' ? 'tooltip' as const : binding?.type === 'Drillthrough' || p.type === 'Drillthrough' ? 'drillthrough' as const : 'page' as const;
+      return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), background: pageColor(p.objects), visuals, kind, drill: kind === 'drillthrough' ? (binding?.parameters ?? []).map((x: Json) => fieldOf(x.fieldExpr)) : [] };
     }),
   };
 }

@@ -5,7 +5,7 @@ import { readPbix, type PbixFile } from './file.js';
 import { drawMap, geographyOf } from './map.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
-import { fieldOf, lit, slicerFilter, type FieldExpr, type Filter, type Json, type Page, type Visual } from './report.js';
+import { fieldOf, lit, slicerFilter, type Bookmark, type FieldExpr, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
 import type { PbixTable } from './model.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
@@ -15,6 +15,8 @@ export interface PbixViewOptions {
   i18n?: Partial<Strings>;
   /** Save a CSV. Without it the browser downloads the file. */
   onExport?: (name: string, data: Blob) => void;
+  /** Asked before anything leaves the device: a web link, pictures, place lookups. True allows it. */
+  allowOnline?: (what: 'link' | 'images' | 'places', hosts: string[]) => Promise<boolean>;
 }
 export interface PbixViewHandle { destroy(): void }
 
@@ -58,6 +60,11 @@ class View {
   private alive = true;
   private observer?: ResizeObserver;
   private pageSeen = '';
+  private history: number[] = [];
+  /** The bookmark last applied: its filters, slicer choices and shown visuals win over the file's. */
+  private mark?: Bookmark;
+  private goTo: (i: number, carry?: Picks) => void = () => {};
+  private tip?: HTMLElement;
   private frames: (() => void)[] = [];
   private typed = new Map<string, string>();
   private missedNote = h('p');
@@ -108,12 +115,16 @@ class View {
     const pages = this.file.report!.pages, list = h('div', { class: 'pv-pages' }), stage = h('div', { class: 'pv-stage' });
     if (this.page >= pages.length) this.page = 0;
     if (pages[this.page].hidden) this.page = Math.max(0, pages.findIndex(p => !p.hidden));
-    const pick = (i: number) => {
+    const pick = (i: number, carry?: Picks) => {
+      if (i !== this.page) this.history.push(this.page);
       this.page = i;
       [...list.querySelectorAll('button.pv-page')].forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
+      if (carry) { this.pageSeen = pages[i].name; this.picks = carry; }
       this.drawPage(pages[i], stage);
     };
-    pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', onclick: () => pick(i) }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
+    this.goTo = pick;
+    // Tooltip pages are shown on hover only.
+    pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', hidden: p.kind === 'tooltip', onclick: () => { this.mark = undefined; pick(i); } }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
     const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? this.s.fromReport : this.file.modelError ?? this.s.noModel;
     this.body.append(list, h('p', { class: 'pv-note' }, note), stage);
     pick(this.page);
@@ -124,8 +135,11 @@ class View {
 
   /** Choices saved in the slicers of a page. */
   private saved(p: Page): Filter[] {
-    return p.visuals.filter(v => /slicer/i.test(v.type) && !this.hasPick(v)).map(slicerFilter).filter((f): f is Filter => !!f);
+    return p.visuals.filter(v => /slicer/i.test(v.type) && !this.hasPick(v)).map(v => slicerFilter(v, this.mark?.slicers.get(v.id))).filter((f): f is Filter => !!f);
   }
+  private reportFilters(): Filter[] { return this.mark?.reportFilters ?? this.file.report!.filters; }
+  private pageFilters(p: Page): Filter[] { return this.mark?.pageFilters.get(p.name) ?? p.filters; }
+
   private hasPick(v: Visual): boolean {
     const f = Object.values(v.roles)[0]?.[0]?.field, ref = f && this.binding?.columnOf(f);
     return !!ref && this.picks.has(pickKey(ref));
@@ -141,8 +155,9 @@ class View {
     if (p.background) canvas.style.background = p.background;
     const groups = new Map(p.visuals.filter(v => v.type === 'group').map(v => [v.id, v]));
     const at = (v: Visual): { x: number; y: number; hidden: boolean; z: number } => {
-      let x = v.x, y = v.y, hidden = v.hidden, z = v.z, g = v.group, n = 0;
-      while (g && n++ < 20) { const k = groups.get(g); if (!k) break; x += k.x; y += k.y; hidden ||= k.hidden; z = k.z + z / 1e5; g = k.group; }
+      const shown = this.mark?.display.get(p.name), off = (k: Visual) => (shown?.has(k.id) ? !shown.get(k.id) : k.hidden);
+      let x = v.x, y = v.y, hidden = off(v), z = v.z, g = v.group, n = 0;
+      while (g && n++ < 20) { const k = groups.get(g); if (!k) break; x += k.x; y += k.y; hidden ||= off(k); z = k.z + z / 1e5; g = k.group; }
       return { x, y, hidden, z };
     };
     let list = p.visuals.filter(v => v.type !== 'group').map(v => ({ v, ...at(v) })).filter(k => !k.hidden);
@@ -151,6 +166,13 @@ class View {
     const top = h('div', { class: 'pv-reset' });
     this.missedNote = h('p', { class: 'pv-note pv-missed', role: 'status', hidden: true }, this.s.filtersMissed);
     if (this.picks.size) top.append(h('button', { type: 'button', class: 'pv-btn', onclick: () => { this.picks = new Map(); this.drawPage(p, stage); } }, this.s.resetPicks));
+    if (p.kind === 'drillthrough' && this.history.length) top.append(h('button', { type: 'button', class: 'pv-btn', onclick: () => this.back() }, this.s.back));
+    // Values picked on this page that a drillthrough page takes: offer to go there.
+    for (const [i, d] of this.file.report!.pages.entries()) {
+      if (d === p || d.kind !== 'drillthrough') continue;
+      const carry = this.carry(d);
+      if (carry) top.append(h('button', { type: 'button', class: 'pv-btn pv-drill', onclick: () => this.goTo(i, carry) }, fill(this.s.drillTo, { page: d.title })));
+    }
     for (const { v, x, y } of list) {
       const plain = /^(shape|basicShape|image|textbox|actionButton|pageNavigator|bookmarkNavigator)$/.test(v.type);
       const box = h('div', { class: plain ? 'pv-v pv-plain' : 'pv-v' });
@@ -167,12 +189,120 @@ class View {
       if (title && !plain) { box.append(h('div', { class: 'pv-title' }, title)); bh -= 24; }
       const inner = h('div', { class: 'pv-inner' });
       box.append(inner);
+      if (v.link) {
+        const l = v.link;
+        box.classList.add('pv-linked');
+        box.setAttribute('role', 'button');
+        box.tabIndex = 0;
+        if (l.label) box.title = l.label;
+        box.addEventListener('click', e => { if ((e.target as HTMLElement).closest('button, input, select, a')) return; this.follow(l); });
+        box.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.follow(l); } });
+      }
+      if (v.tooltipPage) this.tooltips(box, v, p);
       if (plain) { try { this.drawPlain(v, inner, scale, p); } catch { /* left empty */ } } else this.later(() => this.drawVisual(v, p, inner, Math.max(20, w - 12), Math.max(20, bh - 10), () => this.drawPage(p, stage)));
     }
     stage.replaceChildren(this.missedNote, top, canvas);
   }
 
+  /** A report page shown small beside the pointer, for the data point under it. */
+  private tooltips(box: HTMLElement, v: Visual, p: Page) {
+    const page = this.file.report!.pages.find(x => x.name === v.tooltipPage), b = this.binding;
+    if (!page || !b) return;
+    const catProj = ['Category', 'Group', 'Rows', 'Axis', 'Details', 'Values'].flatMap(r => v.roles[r] ?? []).find(x => b.columnOf(x.field)), ref = catProj && b.columnOf(catProj.field);
+    if (!ref) return;
+    let timer = 0, shown = '';
+    const hide = () => { clearTimeout(timer); this.tip?.remove(); this.tip = undefined; shown = ''; };
+    box.addEventListener('mouseleave', hide);
+    box.addEventListener('mousemove', e => {
+      const t = (e.target as Element).closest('rect, path, circle, tr');
+      const label = t?.querySelector(':scope > title')?.textContent?.split('\n')[0] ?? (t?.tagName === 'TR' ? (t as HTMLTableRowElement).cells?.[0]?.textContent ?? '' : '');
+      if (!label) { hide(); return; }
+      if (label === shown) { if (this.tip) this.place(this.tip, e); return; }
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const all = b.engine.query([ref], [], new Ctx(), { max: 5000 }).rows.map(r => r[0]), val = all.find(x => (show(x, b.col(ref)?.format) || '(blank)') === label);
+        if (val === undefined) return;
+        this.tip?.remove();
+        shown = label;
+        const panel = h('div', { class: 'pv-tip', role: 'tooltip' });
+        const scale = Math.min(320 / page.w, 260 / page.h), canvas = h('div', { class: 'pv-canvas' });
+        canvas.style.width = `${page.w * scale}px`;
+        canvas.style.height = `${page.h * scale}px`;
+        panel.append(canvas);
+        document.body.append(panel);
+        this.tip = panel;
+        this.place(panel, e);
+        // Drawn now, with this point picked, then the page's own picks put back.
+        const saved = this.picks;
+        this.picks = new Map([...saved, [pickKey(ref), [val]]]);
+        try {
+          for (const x of page.visuals) {
+            if (x.hidden || x.type === 'group') continue;
+            const plain = /^(shape|basicShape|image|textbox|actionButton)$/.test(x.type), w = x.w * scale, ht = x.h * scale;
+            const vb = h('div', { class: plain ? 'pv-v pv-plain' : 'pv-v pv-flat' });
+            vb.style.cssText = `left:${x.x * scale}px;top:${x.y * scale}px;width:${w}px;height:${ht}px;font-size:${Math.max(9, 12 * scale)}px`;
+            const inner = h('div', { class: 'pv-inner' });
+            vb.append(inner);
+            canvas.append(vb);
+            if (plain) { try { this.drawPlain(x, inner, scale, page); } catch { /* left empty */ } } else this.drawVisual(x, page, inner, Math.max(20, w - 8), Math.max(20, ht - 8), () => {});
+          }
+        } finally { this.picks = saved; }
+      }, 350);
+    });
+    void p;
+  }
+  private place(panel: HTMLElement, e: MouseEvent) {
+    const r = panel.getBoundingClientRect(), x = e.clientX + 16 + r.width > innerWidth ? e.clientX - r.width - 12 : e.clientX + 16, y = Math.min(innerHeight - r.height - 8, e.clientY + 12);
+    panel.style.left = `${Math.max(4, x)}px`;
+    panel.style.top = `${Math.max(4, y)}px`;
+  }
+
+  /** The picks a drillthrough page takes from this page, if it gets all its fields. */
+  private carry(d: Page): Picks | undefined {
+    const b = this.binding;
+    if (!b || !d.drill.length) return undefined;
+    const out: Picks = new Map();
+    for (const f of d.drill) {
+      const ref = b.columnOf(f), got = ref && this.picks.get(pickKey(ref));
+      if (ref && got) out.set(pickKey(ref), got);
+    }
+    return out.size ? out : undefined;
+  }
+  private back() { const i = this.history.pop(); if (i !== undefined) { this.goTo(i); this.history.pop(); } }
+
+  /** What a button, or a shape with an action, does when clicked. */
+  private follow(l: Link) {
+    const pages = this.file.report!.pages, find = (name?: string) => pages.findIndex(p => p.name === name);
+    switch (l.type) {
+      case 'page': { const i = find(l.target); if (i >= 0) { this.mark = undefined; this.goTo(i); } return; }
+      case 'back': this.back(); return;
+      case 'bookmark': { const b = this.file.report!.bookmarks.find(x => x.name === l.target); if (b) this.applyMark(b); return; }
+      case 'drillthrough': { const i = find(l.target), carry = i >= 0 ? this.carry(pages[i]) : undefined; if (i >= 0) this.goTo(i, carry ?? new Map()); return; }
+      case 'url': if (l.target) void this.openUrl(l.target); return;
+    }
+  }
+  applyMark(b: Bookmark) {
+    this.mark = b;
+    const i = this.file.report!.pages.findIndex(p => p.name === b.page);
+    this.picks = new Map();
+    this.pageSeen = b.page ?? this.pageSeen;
+    this.goTo(i >= 0 ? i : this.page);
+  }
+  private async openUrl(url: string) {
+    if (!/^https?:\/\//i.test(url)) return;
+    const ok = this.o.allowOnline ? await this.o.allowOnline('link', [new URL(url).host]) : confirm(fill(this.s.openLink, { url }));
+    if (ok) window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   private drawPlain(v: Visual, box: HTMLElement, scale: number, page: Page) {
+    if (v.type === 'pageNavigator' || v.type === 'bookmarkNavigator') {
+      const row = h('div', { class: 'pv-navrow' }), pages = this.file.report!.pages;
+      const group = String(lit(v.objects?.bookmarks?.[0]?.properties?.bookmarkGroup) ?? '');
+      if (v.type === 'pageNavigator') pages.forEach((p, i) => { if (!p.hidden && p.kind === 'page') row.append(h('button', { type: 'button', class: 'pv-tile', 'aria-pressed': String(p === page), onclick: () => { this.mark = undefined; this.goTo(i); } }, p.title)); });
+      else for (const b of this.file.report!.bookmarks.filter(x => !group || x.group === group || x.name === group)) row.append(h('button', { type: 'button', class: 'pv-tile', 'aria-pressed': String(this.mark === b), onclick: () => this.applyMark(b) }, b.title));
+      box.append(row);
+      return;
+    }
     if (v.type === 'textbox') {
       for (const p of v.objects?.general?.[0]?.properties?.paragraphs ?? []) {
         const line = h('p', { class: 'pv-para' });
@@ -216,7 +346,7 @@ class View {
     const field = e && fieldOf(e), x = field && b.expressionOf(field);
     if (!x) return '';
     try {
-      const { ctx } = b.context([...this.file.report!.filters, ...page.filters, ...this.saved(page)], this.picks);
+      const { ctx } = b.context([...this.reportFilters(), ...this.pageFilters(page), ...this.saved(page)], this.picks);
       const val = b.engine.scalar(x, ctx, 3000);
       return show(val, field ? b.formatOf(field) : undefined);
     } catch { return ''; }
@@ -242,7 +372,7 @@ class View {
       if (ref) picks.delete(pickKey(ref));
       // A slicer lists its values whatever it has chosen itself.
       const saved = this.saved(p).filter(f => { const r = this.binding!.columnOf(f.field); return !(ref && r && pickKey(r) === pickKey(ref)); });
-      const { ctx, after, missed } = this.binding.context([...this.file.report!.filters, ...p.filters, ...saved, ...v.filters], picks);
+      const { ctx, after, missed } = this.binding.context([...this.reportFilters(), ...this.pageFilters(p), ...saved, ...v.filters], picks);
       const r = this.render(/slicer/i.test(v.type) ? v : this.withParams(v, ctx), box, w, ht, ctx, after, redraw, p);
       // Said once for the page, not on every visual.
       if (missed + r.missed) this.missedNote.hidden = false;
@@ -838,7 +968,7 @@ class View {
 
   /** What a slicer had chosen when the file was saved. Its condition may test another column of the table. */
   private savedChoice(v: Visual, ref: ColumnRef, all: Value[]): Value[] | undefined {
-    const f = slicerFilter(v), b = this.binding!;
+    const f = slicerFilter(v, this.mark?.slicers.get(v.id)), b = this.binding!;
     if (!f) return undefined;
     try {
       const { ctx, missed } = b.context([f], new Map());
