@@ -780,7 +780,7 @@ class View {
     if (!res.list.length) left.append(h('p', { class: 'pv-small' }, this.s.kiNone));
     for (const x of res.list) {
       const btn: HTMLElement = h('button', { type: 'button', class: 'pv-kiitem', role: 'listitem', 'aria-pressed': 'false', onclick: () => pick(x, btn) },
-        h('span', {}, fill(this.s.kiWhen, { field: x.field, value: x.value })),
+        h('span', {}, fill(x.step !== undefined ? this.s.kiUp : this.s.kiWhen, { field: x.field, value: x.value })),
         h('strong', {}, pct ? `${x.score.toFixed(2)}x` : `+${val(x.score)}`));
       left.append(btn);
     }

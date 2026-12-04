@@ -1,10 +1,10 @@
-// Key influencers: for each value of each field, the target in that group against the rest.
-// A plain comparison of groups; Power BI fits a statistical model, so its ranking can differ.
+// Key influencers: each value of each field against the rest, kept when the difference is significant
+// (p < 0.05). Number fields with many values get a fitted trend, as Power BI shows them.
 import { Ctx, DateTime, type Value } from 'daxlang';
 import type { Binding, ColumnRef } from './bind.js';
 import type { FieldExpr } from './report.js';
 
-export interface Influence { field: string; value: string; raw: Value[]; score: number; group: number; rest: number; count: number }
+export interface Influence { field: string; value: string; raw: Value[]; score: number; group: number; rest: number; count: number; p?: number; step?: number }
 export interface Breakdown { label: string; value: number; count: number }
 export interface Influencers { kind: 'share' | 'average'; target: string; targetValue?: string; overall: number; list: Influence[]; detail: Map<string, Breakdown[]> }
 
@@ -27,13 +27,21 @@ export function keyInfluencers(bind: Binding, target: FieldExpr, targetLabel: st
     if (!metric) throw new Error('This target cannot be analysed.');
   }
   // Groups are sized by the rows of the target's table, when it is a column.
-  const sized = rows ?? tref?.table, count = sized ? `COUNTROWS(${q(sized)})` : '1';
+  // A number column, or the average of one: its rows can be tested.
+  const yref = tref && continuous && !bind.expressionOf(target) ? tref : target.kind === 'agg' && target.fn === 1 ? { table: target.table, column: target.name } : undefined;
+  const sized = rows ?? tref?.table ?? yref?.table, count = sized ? `COUNTROWS(${q(sized)})` : '1';
   const overall = Number(e.scalar(metric, ctx) ?? 0);
+  // What a significance test needs: row counts, and the spread of a number column.
+  const ycol = kind === 'average' && yref ? `${q(yref.table)}${b(yref.column)}` : undefined;
+  const nOf = ycol ? `COUNT(${ycol})` : count, total = Number(e.scalar(nOf, ctx) ?? 0);
   const list: Influence[] = [], detail = new Map<string, Breakdown[]>();
   for (const x of explain) {
     const ref = bind.columnOf(x.field) ?? (x.field.kind === 'agg' ? { table: x.field.table, column: x.field.name } : undefined);
     if (!ref || !bind.col(ref)) continue;
     const col = bind.col(ref)!, numeric = col.type === 'int' || col.type === 'double' || col.type === 'decimal';
+    // Many distinct numbers: a trend, with ranges shown beside it.
+    const trend = numeric && col.data().dict.length > 10 ? fitTrend(bind, ref, ctx, kind, metric, yref?.table, ycol, sized) : undefined;
+    if (trend) list.push({ field: x.label, value: fmt(trend.step), raw: [], score: trend.score, group: 0, rest: overall, count: trend.n, p: trend.p, step: trend.step });
     // Rows without a value for the field are left out of the comparison, as Power BI does.
     const groups = numeric ? bins(bind, ref, ctx) : bind.engine.query([ref], [], ctx, { max: 300 }).rows.map(r => ({ label: show(r[0]), values: [r[0]] }));
     if (groups.length < 2 || groups.length > 300) continue;
@@ -44,10 +52,18 @@ export function keyInfluencers(bind: Binding, target: FieldExpr, targetLabel: st
       const mv = e.scalar(metric, inside), mo = e.scalar(metric, others), n = Number(e.scalar(count, inside) ?? 0);
       if (mv === null || typeof mv !== 'number') continue;
       parts.push({ label: g.label, value: mv, count: n });
+      if (trend) continue;
       const rest = typeof mo === 'number' ? mo : overall, score = kind === 'share' ? (rest > 0 ? mv / rest : 0) : mv - rest;
       // Small groups say little.
       if (sized && n < 10) continue;
-      list.push({ field: x.label, value: g.label, raw: g.values, score, group: mv, rest, count: n });
+      let p: number | undefined;
+      if (kind === 'share' && sized) p = proportions(mv, n, rest, total - n);
+      else if (ycol) {
+        const n1 = Number(e.scalar(nOf, inside) ?? 0), v1 = Number(e.scalar(`VAR.S(${ycol})`, inside) ?? 0), v2 = Number(e.scalar(`VAR.S(${ycol})`, others) ?? 0);
+        p = means(mv, v1, n1, rest, v2, total - n1);
+      }
+      if (p !== undefined && !(p < 0.05)) continue;
+      list.push({ field: x.label, value: g.label, raw: g.values, score, group: mv, rest, count: n, p });
     }
     if (!numeric) parts.sort((a, z) => z.value - a.value);
     detail.set(x.label, parts);
@@ -56,6 +72,101 @@ export function keyInfluencers(bind: Binding, target: FieldExpr, targetLabel: st
   const better = list.filter(x => (kind === 'share' ? x.score > 1.05 : x.score > Math.abs(overall) * 0.01));
   const tv = targetValue === undefined ? undefined : targetValue;
   return { kind, target: targetLabel, targetValue: tv, overall, list: better.slice(0, 12), detail };
+}
+
+/** A number field's effect over one standard deviation: logistic for a share, a straight line for an average. */
+function fitTrend(bind: Binding, ref: ColumnRef, ctx: Ctx, kind: Influencers['kind'], metric: string, ytab: string | undefined, ycol: string | undefined, sized: string | undefined): { step: number; score: number; p: number; n: number } | undefined {
+  const cnt = sized ? `COUNTROWS(${q(sized)})` : '1';
+  const ms = kind === 'share' ? [{ name: 'n', expression: cnt }, { name: 'k', expression: `${metric} * ${cnt}` }]
+    : ycol ? [{ name: 'n', expression: `COUNT(${ycol})` }, { name: 'k', expression: `SUM(${ycol})` }, { name: 'kk', expression: `SUMX(${q(ytab!)}, ${ycol} * ${ycol})` }]
+    : [{ name: 'n', expression: cnt }, { name: 'k', expression: metric }];
+  const r = bind.engine.query([ref], ms, ctx, { max: 20000 });
+  if (r.errors.some(x => x)) return undefined;
+  const pts = r.rows.filter(x => typeof x[0] === 'number' && typeof x[1] === 'number' && (x[1] as number) > 0 && typeof x[2] === 'number').map(x => ({ x: x[0] as number, n: x[1] as number, k: x[2] as number, kk: x[3] as number | undefined }));
+  if (pts.length < 3) return undefined;
+  const N = pts.reduce((t, a) => t + a.n, 0), mx = pts.reduce((t, a) => t + a.n * a.x, 0) / N, sxx = pts.reduce((t, a) => t + a.n * (a.x - mx) ** 2, 0), sd = Math.sqrt(sxx / N);
+  if (!sd || N < 20) return undefined;
+  const step = nice(sd);
+  if (kind === 'share') {
+    // Newton's method on counts per value, x centred and scaled for stability.
+    let a = 0, c = 0;
+    for (let it = 0; it < 30; it++) {
+      let ga = 0, gc = 0, haa = 0, hac = 0, hcc = 0;
+      for (const t of pts) { const z = (t.x - mx) / sd, pr = 1 / (1 + Math.exp(-(a + c * z))), w = t.n * pr * (1 - pr); ga += t.k - t.n * pr; gc += (t.k - t.n * pr) * z; haa += w; hac += w * z; hcc += w * z * z; }
+      const det = haa * hcc - hac * hac;
+      if (!det) return undefined;
+      const da = (hcc * ga - hac * gc) / det, dc = (haa * gc - hac * ga) / det;
+      a += da; c += dc;
+      if (Math.abs(da) + Math.abs(dc) < 1e-9) break;
+    }
+    let haa = 0, hac = 0, hcc = 0;
+    for (const t of pts) { const z = (t.x - mx) / sd, pr = 1 / (1 + Math.exp(-(a + c * z))), w = t.n * pr * (1 - pr); haa += w; hac += w * z; hcc += w * z * z; }
+    const se = Math.sqrt(haa / (haa * hcc - hac * hac)), slope = c / sd, at = (x: number) => 1 / (1 + Math.exp(-(a + slope * (x - mx))));
+    return { step, score: at(mx + step) / at(mx), p: 2 * (1 - phi(Math.abs(c / se))), n: N };
+  }
+  // Least squares; with a column the residuals come from its own sums, otherwise from the group values.
+  const my = pts.reduce((t, a) => t + (ycol ? a.k : a.n * a.k), 0) / N, sxy = pts.reduce((t, a) => t + (a.x - mx) * (ycol ? a.k - a.n * my : a.n * (a.k - my)), 0), slope = sxy / sxx;
+  const syy = ycol ? pts.reduce((t, a) => t + (a.kk ?? 0), 0) - N * my * my : pts.reduce((t, a) => t + a.n * (a.k - my) ** 2, 0);
+  const df = ycol ? N - 2 : pts.length - 2, sse = Math.max(0, syy - slope * sxy), se = Math.sqrt(sse / Math.max(1, df) / (ycol ? sxx : sxx * pts.length / N));
+  return { step, score: slope * step, p: se ? 2 * (1 - tcdf(Math.abs(slope / se), df)) : 0, n: N };
+}
+
+/** A round step close to `x`: 1, 2 or 5 times a power of ten. */
+const nice = (x: number) => { const e = 10 ** Math.floor(Math.log10(x)), m = x / e; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * e; };
+
+/** Two-sided p of two shares (pooled z-test). */
+function proportions(p1: number, n1: number, p2: number, n2: number): number | undefined {
+  if (n1 < 1 || n2 < 1) return undefined;
+  const p = (p1 * n1 + p2 * n2) / (n1 + n2), se = Math.sqrt(p * (1 - p) * (1 / n1 + 1 / n2));
+  return se ? 2 * (1 - phi(Math.abs(p1 - p2) / se)) : p1 === p2 ? 1 : 0;
+}
+
+/** Two-sided p of two means (Welch's t-test). */
+function means(m1: number, v1: number, n1: number, m2: number, v2: number, n2: number): number | undefined {
+  if (n1 < 2 || n2 < 2) return undefined;
+  const a = v1 / n1, c = v2 / n2, se = Math.sqrt(a + c);
+  if (!se) return m1 === m2 ? 1 : 0;
+  const df = (a + c) ** 2 / (a * a / (n1 - 1) + c * c / (n2 - 1));
+  return 2 * (1 - tcdf(Math.abs(m1 - m2) / se, df));
+}
+
+/** Normal distribution function. */
+function phi(z: number): number {
+  // Abramowitz and Stegun 7.1.26.
+  const t = 1 / (1 + 0.3275911 * z / Math.SQRT2), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z / 2);
+  return 0.5 * (1 + y);
+}
+
+/** Student's t distribution function, for t >= 0. */
+function tcdf(t: number, df: number): number {
+  if (df > 200) return phi(t);
+  return 1 - 0.5 * ibeta(df / (df + t * t), df / 2, 0.5);
+}
+
+function ibeta(x: number, a: number, b: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  if (x > (a + 1) / (a + b + 2)) return 1 - ibeta(1 - x, b, a);
+  // Lentz's continued fraction.
+  let f = 1, c = 1, d = 0;
+  for (let i = 0; i <= 200; i++) {
+    const m = i >> 1, num = i === 0 ? 1 : i % 2 === 0 ? (m * (b - m) * x) / ((a + 2 * m - 1) * (a + 2 * m)) : -((a + m) * (a + b + m) * x) / ((a + 2 * m) * (a + 2 * m + 1));
+    d = 1 + num * d; d = Math.abs(d) < 1e-30 ? 1e-30 : d; d = 1 / d;
+    c = 1 + num / c; c = Math.abs(c) < 1e-30 ? 1e-30 : c;
+    const cd = c * d;
+    f *= cd;
+    if (Math.abs(1 - cd) < 1e-10) break;
+  }
+  return (front * (f - 1)) / a;
+}
+
+function lgamma(z: number): number {
+  const g = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
+  let x = z, y = z, tmp = x + 5.5, ser = 1.000000000190015;
+  tmp -= (x + 0.5) * Math.log(tmp);
+  for (const c of g) ser += c / ++y;
+  return -tmp + Math.log((2.5066282746310005 * ser) / x);
 }
 
 function typeValue(bind: Binding, ref: ColumnRef, v: string): Value {
