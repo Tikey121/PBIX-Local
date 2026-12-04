@@ -3,8 +3,9 @@ import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type ChartData, type Dot, type Series } from './charts.js';
 import { readPbix, type PbixFile } from './file.js';
 import { drawMap, geographyOf } from './map.js';
+import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
-import { fieldOf, lit, slicerFilter, type Filter, type Json, type Page, type Visual } from './report.js';
+import { fieldOf, lit, slicerFilter, type FieldExpr, type Filter, type Json, type Page, type Visual } from './report.js';
 import type { PbixTable } from './model.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
@@ -57,10 +58,12 @@ class View {
   private alive = true;
   private observer?: ResizeObserver;
   private pageSeen = '';
+  private frames: (() => void)[] = [];
+  private typed = new Map<string, string>();
   private missedNote = h('p');
   constructor(private readonly root: HTMLElement, private readonly s: Strings, private readonly o: PbixViewOptions) {}
 
-  destroy() { this.alive = false; this.observer?.disconnect(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
+  destroy() { for (const f of this.frames.splice(0)) f(); this.alive = false; this.observer?.disconnect(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
 
   open(file: PbixFile) {
     this.file = file;
@@ -130,6 +133,7 @@ class View {
 
   private drawPage(p: Page, stage: HTMLElement) {
     this.queue = [];
+    for (const f of this.frames.splice(0)) f();
     if (this.pageSeen !== p.name) { this.pageSeen = p.name; this.picks = new Map(); }
     const width = stage.clientWidth || 800, narrow = width < 620, scale = narrow ? 1 : Math.min(1.4, width / p.w);
     const canvas = h('div', { class: narrow ? 'pv-canvas pv-narrow' : 'pv-canvas' });
@@ -317,6 +321,125 @@ class View {
     return { missed: d.missed, cut: d.truncated };
   }
 
+  /** A custom visual's own code, in a sealed frame. */
+  private customVisual(v: Visual, raw: Uint8Array, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void) {
+    const b = this.binding!, p = readPackage(raw), proj = Object.entries(v.roles).filter(([, l]) => l.length);
+    const fallback = (why: string) => {
+      box.replaceChildren(h('p', { class: 'pv-small' }, `${p?.name || this.s.custom}: ${why}`));
+      if (proj.length) { const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); try { const d = b.data({ ...v, roles: { Values: proj.flatMap(([, l]) => l) } }, ['Values'], ['Values'], ctx, after, { max: 500 }); box.append(this.grid(d, [])); } catch (e) { box.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); } } }, this.s.showData); box.append(open); }
+    };
+    if (!p || !p.js) { fallback(this.s.notShown); return { missed: 0, cut: false }; }
+    if (p.r) { fallback(this.s.needsR); return { missed: 0, cut: false }; }
+    // Columns group, measures are worked out; both in the order of their roles.
+    const by = proj.map(([r]) => r), d = b.data(v, by, by, ctx, after, { max: 30000 });
+    const fields: Field[] = [];
+    let gi = 0;
+    for (const [role, list] of proj) for (const x of list) {
+      const ref = b.columnOf(x.field);
+      if (ref) { const i = gi++; fields.push({ role, label: x.label, measure: false, type: b.col(ref)?.type ?? 'string', format: d.groups[i]?.format, values: d.rows.map(r => r[i]) }); }
+    }
+    d.measures.forEach((m, j) => fields.push({ role: m.role, label: m.label, measure: true, type: 'double', format: m.format, values: d.rows.map(r => r[d.groups.length + j]) }));
+    const series = p.capabilities?.dataViewMappings?.[0]?.categorical?.values?.group?.by;
+    const view = dataView(fields, d.rows.length, plainObjects(v.objects, this.colors()), series, p.capabilities?.dataViewMappings?.[0]);
+    const frame = h('iframe', { class: 'pv-frame', sandbox: 'allow-scripts', title: p.name, referrerpolicy: 'no-referrer' }) as HTMLIFrameElement;
+    frame.style.width = `${w}px`;
+    frame.style.height = `${ht}px`;
+    let settled = false;
+    const listen = (e: MessageEvent) => {
+      if (e.source !== frame.contentWindow || !e.data?.pv) return;
+      if (e.data.pv === 'ready') frame.contentWindow!.postMessage({ pv: 'data', dataView: view }, '*');
+      else if (e.data.pv === 'ok') settled = true;
+      else if (e.data.pv === 'error' && !settled) { settled = true; console.warn(`Custom visual ${p.name}: ${e.data.message}`); window.removeEventListener('message', listen); fallback(this.s.customFailed); }
+      else if (e.data.pv === 'select') {
+        // A click in the visual filters the page by its first category.
+        const cat = fields.find(f => !f.measure), ref = cat && proj.flatMap(([, l]) => l).map(x => b.columnOf(x.field)).find(x => x);
+        const rows = (e.data.keys as string[]).map(k => /^c\d+:(\d+)/.exec(k)?.[1]).filter((x): x is string => !!x).map(Number);
+        if (!cat || !ref) return;
+        if (rows.length) this.picks.set(pickKey(ref), [...new Set(rows.map(r => cat.values[r]))]); else this.picks.delete(pickKey(ref));
+        window.removeEventListener('message', listen);
+        redraw();
+      }
+    };
+    window.addEventListener('message', listen);
+    this.frames.push(() => window.removeEventListener('message', listen));
+    box.append(frame);
+    void (async () => {
+      const extra = (needsJQuery(p) ? (await import('./vendor/jquery.js')).default : '') + '\n' + (needsLodash(p) ? (await import('./vendor/lodash.js')).default : '');
+      if (this.alive) frame.srcdoc = frameDocument(p, v.type, this.colors(), extra);
+    })();
+    return { missed: d.missed, cut: d.truncated };
+  }
+
+  /** Q&A: the saved question, or one typed here, answered from the names of fields. */
+  private qna(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, page: Page) {
+    const saved = lit(v.objects?.hiddenProperties?.[0]?.properties?.savedUtterance) ?? lit(v.objects?.general?.[0]?.properties?.question);
+    const out = h('div', { class: 'pv-qnaout' });
+    const input = h('input', { type: 'search', class: 'pv-select pv-qna', value: typeof saved === 'string' ? saved : '', placeholder: this.s.qnaHint, 'aria-label': this.s.qnaHint }) as HTMLInputElement;
+    const answer = () => {
+      out.replaceChildren();
+      const q = input.value.trim();
+      if (!q) return;
+      const asked = this.ask(q);
+      if (!asked) { out.append(h('p', { class: 'pv-small' }, this.s.qnaNone)); return; }
+      try { this.render(asked, out, w, Math.max(60, ht - 44), ctx, after, redraw, page); } catch (e) { out.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') answer(); });
+    input.addEventListener('search', answer);
+    box.append(input, out);
+    answer();
+    return { missed: 0, cut: false };
+  }
+
+  /** "revenue by region": the measures named, by the columns named after "by". */
+  private ask(q: string): Visual | undefined {
+    const m = this.file.model!, text = ` ${q.toLowerCase().replace(/[?!.,]/g, ' ')} `, [what, byPart = ''] = text.split(/\sby\s|\sper\s|\sfor each\s/);
+    // A name matches by its words: whole name first, then the share of its words in the question.
+    const words = (x: string) => x.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 3);
+    const score = (part: string, name: string) => {
+      if (part.includes(` ${name.toLowerCase()} `) || part.includes(` ${name.toLowerCase()}s `)) return 100 + name.length;
+      const ws = words(name), have = words(part);
+      if (!ws.length) return 0;
+      const hit = ws.filter(w => have.some(h => h === w || h === `${w}s` || `${h}s` === w)).length;
+      return hit ? (hit / ws.length) * 50 + hit : 0;
+    };
+    const find = (part: string, names: { name: string; f: FieldExpr }[]) => names.map(x => ({ x, s: score(part, x.name) })).filter(x => x.s > 0).sort((a, z) => z.s - a.s).map(x => x.x);
+    const measures = m.measures.filter(x => !x.hidden).map(x => ({ name: x.name, f: { kind: 'measure' as const, table: x.table, name: x.name } }));
+    const cols = m.tables.filter(t => !t.hidden && !t.auto).flatMap(t => t.columns.filter(c => !c.hidden).map(c => ({ name: c.name, f: { kind: 'column' as const, table: t.name, name: c.name } })));
+    const numericCols = m.tables.filter(t => !t.auto).flatMap(t => t.columns.filter(c => /int|double|decimal/.test(c.type)).map(c => ({ name: c.name, f: { kind: 'agg' as const, table: t.name, name: c.name, fn: 0 } })));
+    // Two values only when both are named in full; otherwise the best match.
+    const ms = ((m1) => m1.filter((x, i) => i === 0 || score(what, x.name) >= 100))(find(what, measures)), ys = ms.length ? ms : find(what, numericCols).slice(0, 1), gs = find(` ${byPart} `, cols).slice(0, 2);
+    if (!ys.length) return undefined;
+    const p = (x: { name: string; f: FieldExpr }) => ({ field: x.f, ref: x.name, label: x.name, active: true });
+    const roles = { Category: gs.slice(0, 1).map(p), Series: gs.slice(1).map(p), Y: ys.slice(0, 2).map(p) };
+    return { id: 'qna', type: gs.length ? 'clusteredBarChart' : 'card', x: 0, y: 0, w: 0, h: 0, z: 0, hidden: false, roles: gs.length ? roles : { Values: ys.slice(0, 2).map(p) }, sort: [], filters: [], objects: {}, container: {} };
+  }
+
+  /** A summary of the page in plain sentences, from its own visuals. */
+  private narrative(page: Page, box: HTMLElement, ctx: Ctx) {
+    const b = this.binding!, lines: string[] = [];
+    for (const v of page.visuals) {
+      if (v.hidden || lines.length >= 6) continue;
+      try {
+        if (/^(card|cardVisual|multiRowCard)$/.test(v.type)) {
+          const d = b.data(v, [], Object.keys(v.roles), ctx, [], { max: 1 });
+          d.measures.forEach((m, i) => { if (!m.error && d.rows[0]?.[i] != null && lines.length < 6) lines.push(fill(this.s.narrValue, { what: m.label, value: show(d.rows[0][i], m.format) })); });
+        } else if (AXIS[v.type] || /^(pieChart|donutChart|treemap|funnel)$/.test(v.type)) {
+          const cat = v.roles.Category?.length ? 'Category' : v.roles.Group?.length ? 'Group' : '';
+          if (!cat) continue;
+          const d = b.data(v, [cat], ['Y', 'Values'], ctx, [], { levels: 1, max: 500 });
+          const m = d.measures[0];
+          if (!m || m.error || d.rows.length < 2) continue;
+          const rows = d.rows.filter(r => typeof r[1] === 'number').sort((x, y) => (y[1] as number) - (x[1] as number));
+          const top = rows[0], low = rows.at(-1)!, total = rows.reduce((t, r) => t + (r[1] as number), 0);
+          const share = total > 0 && (top[1] as number) > 0 ? ` (${Math.round(((top[1] as number) / total) * 100)}%)` : '';
+          lines.push(fill(this.s.narrTop, { what: m.label, by: d.groups[0].label, top: show(top[0], d.groups[0].format) || '(blank)', value: show(top[1], m.format), share, low: show(low[0], d.groups[0].format) || '(blank)', lowValue: show(low[1], m.format) }));
+        }
+      } catch { /* left out of the summary */ }
+    }
+    box.append(...(lines.length ? lines.map(l => h('p', { class: 'pv-para pv-narr' }, l)) : [h('p', { class: 'pv-small' }, this.s.noRows)]), h('p', { class: 'pv-small pv-dimtext' }, this.s.narrNote));
+    return { missed: 0, cut: false };
+  }
+
   /** What makes the target go up: each group of each field against the rest. */
   private influencers(v: Visual, box: HTMLElement, ctx: Ctx) {
     const b = this.binding!, target = (v.roles.Target ?? [])[0];
@@ -473,6 +596,7 @@ class View {
         return done(d);
       }
       case 'slicer': case 'advancedSlicerVisual': case 'listSlicer': return this.slicer(v, box, ctx, redraw, page);
+      case 'textSlicer': return this.textSlicer(v, box, ctx, redraw);
       case 'table': case 'tableEx': {
         const proj = Object.values(v.roles).flat(), d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 2000 });
         this.sortRows(v, d);
@@ -515,6 +639,10 @@ class View {
     const kind = AXIS[v.type];
     if (kind) return this.axis(v, box, w, ht, ctx, after, redraw, kind);
     if (MAPS.test(v.type) || (v.roles.latitude && v.roles.longitude)) { const r = this.mapVisual(v, box, w, ht, ctx, after, redraw); if (r) return r; }
+    const pkg = this.file.report!.custom.get(v.type);
+    if (pkg) return this.customVisual(v, pkg, box, w, ht, ctx, after, redraw);
+    if (v.type === 'qnaVisual') return this.qna(v, box, w, ht, ctx, after, redraw, page);
+    if (v.type === 'aiNarratives') return this.narrative(page, box, ctx);
     if (v.type === 'keyDriversVisual') return this.influencers(v, box, ctx);
     if (v.type === 'decompositionTreeVisual') return this.decomposition(v, box, ctx, after);
     if (v.type === 'waterfallChart') {
@@ -689,6 +817,25 @@ class View {
     return { missed: 0, cut: false };
   }
 
+  /** A search box: the page keeps the values that contain the text typed. */
+  private textSlicer(v: Visual, box: HTMLElement, ctx: Ctx, redraw: () => void) {
+    const b = this.binding!, p = Object.values(v.roles)[0]?.[0], ref = p && b.columnOf(p.field);
+    if (!ref || !b.col(ref)) { box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
+    const key = pickKey(ref), typed = this.typed.get(key) ?? '';
+    const input = h('input', { type: 'search', class: 'pv-select', value: typed, placeholder: this.s.search, 'aria-label': v.title ?? p.label }) as HTMLInputElement;
+    const apply = () => {
+      const t = input.value.trim().toLowerCase();
+      this.typed.set(key, input.value);
+      if (!t) this.picks.delete(key);
+      else { const all = b.engine.query([ref], [], ctx, { max: 20000 }).rows.map(r => r[0]); this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t))); }
+      redraw();
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); });
+    input.addEventListener('search', apply);
+    box.append(h("div", { class: "pv-slicer" }, ...(v.title && v.titleShown !== false ? [] : [h("div", { class: "pv-title" }, p.label)]), input));
+    return { missed: 0, cut: false };
+  }
+
   /** What a slicer had chosen when the file was saved. Its condition may test another column of the table. */
   private savedChoice(v: Visual, ref: ColumnRef, all: Value[]): Value[] | undefined {
     const f = slicerFilter(v), b = this.binding!;
@@ -703,7 +850,11 @@ class View {
     } catch { return undefined; }
   }
 
-  private cell(x: Value, f?: string) { return h('td', typeof x === 'number' ? { class: 'pv-num' } : {}, show(x, f)); }
+  private cell(x: Value, f?: string) {
+    // A picture written into the value itself (stars, sparklines); pictures on the web are not fetched.
+    if (typeof x === 'string' && /^data:image\/(svg\+xml|png|jpeg|gif|webp)[;,]/i.test(x)) return h('td', {}, h('img', { src: /^data:image\/svg\+xml;utf8,/i.test(x) ? `data:image/svg+xml,${encodeURIComponent(x.slice(x.indexOf(',') + 1))}` : x, alt: '', class: 'pv-cellimg' }));
+    return h('td', typeof x === 'number' ? { class: 'pv-num' } : {}, show(x, f));
+  }
 
   private grid(d: Data, order: string[]): HTMLElement {
     const heads = [...d.groups.map((g, i) => ({ label: g.label, i, f: g.format, error: undefined as string | undefined })), ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, f: m.format, error: m.error }))];

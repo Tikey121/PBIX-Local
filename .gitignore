@@ -2,3 +2,4 @@ node_modules
 dist
 *.pbix
 *.pbit
+src/vendor/

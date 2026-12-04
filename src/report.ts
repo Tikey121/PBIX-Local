@@ -26,7 +26,7 @@ export interface Visual {
   expansion?: Json;
 }
 export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string }
-export interface Report { pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array> }
+export interface Report { pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array>; /** Custom visual packages by visual type. */ custom: Map<string, Uint8Array> }
 
 const parseJson = (v: unknown): Json => { if (typeof v !== 'string') return v ?? undefined; try { return JSON.parse(v); } catch { return undefined; } };
 export function decodeText(b: Uint8Array): string {
@@ -106,9 +106,11 @@ const titleOf = (c: Json): string | undefined => {
 
 /** Files by path inside the .pbix. */
 export function readReport(files: Map<string, Uint8Array>): Report | undefined {
-  const images = new Map<string, Uint8Array>(), theme: string[] = [];
+  const images = new Map<string, Uint8Array>(), theme: string[] = [], custom = new Map<string, Uint8Array>();
   for (const [k, v] of files) {
     if (/^Report\/StaticResources\/.*\.(png|jpe?g|gif|svg|bmp|webp)$/i.test(k)) images.set(k.split('/').at(-1)!, v);
+    const cv = /^Report\/CustomVisuals\/([^/]+)\/resources\/[^/]+\.pbiviz\.json$/.exec(k);
+    if (cv) custom.set(cv[1], v);
   }
   let report: Report | undefined;
   const old = files.get('Report/Layout');
@@ -116,10 +118,11 @@ export function readReport(files: Map<string, Uint8Array>): Report | undefined {
   else if (files.has('Report/definition/report.json')) report = fromDefinition(files);
   if (!report) return undefined;
   report.images = images;
+  report.custom = custom;
   // The theme in use, then the base one.
   const themes = [...files.keys()].filter(k => /^Report\/StaticResources\/.*\.json$/i.test(k));
-  const custom = themes.find(k => /RegisteredResources/i.test(k)) ?? themes[0];
-  if (custom) { const t = parseJson(decodeText(files.get(custom)!)); if (Array.isArray(t?.dataColors)) theme.push(...t.dataColors.filter((c: Json) => typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c))); }
+  const own = themes.find(k => /RegisteredResources/i.test(k)) ?? themes[0];
+  if (own) { const t = parseJson(decodeText(files.get(own)!)); if (Array.isArray(t?.dataColors)) theme.push(...t.dataColors.filter((c: Json) => typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c))); }
   report.theme = theme;
   return report;
 }
@@ -127,7 +130,7 @@ export function readReport(files: Map<string, Uint8Array>): Report | undefined {
 function fromLayout(j: Json): Report | undefined {
   if (!Array.isArray(j?.sections)) return undefined;
   return {
-    images: new Map(), theme: [], filters: filtersOf(j.filters),
+    images: new Map(), custom: new Map(), theme: [], filters: filtersOf(j.filters),
     pages: [...j.sections].sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0)).map((s: Json) => {
       const cfg = parseJson(s.config) ?? {};
       return {
@@ -170,7 +173,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
   const order: string[] = meta?.pageOrder ?? [];
   ids.sort((a, b) => (order.indexOf(a) + 1 || 1e6) - (order.indexOf(b) + 1 || 1e6));
   return {
-    images: new Map(), theme: [], filters: filtersOf(rep?.filterConfig?.filters),
+    images: new Map(), custom: new Map(), theme: [], filters: filtersOf(rep?.filterConfig?.filters),
     pages: ids.map(id => {
       const p = read(`${root}pages/${id}/page.json`) ?? {};
       const visuals: Visual[] = [];

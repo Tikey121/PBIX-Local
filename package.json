@@ -10,16 +10,18 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
-    "prepare": "tsc",
+    "build": "node scripts/vendor.mjs && tsc",
+    "prepare": "node scripts/vendor.mjs && tsc",
     "test": "vitest run --testTimeout=120000",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/vendor.mjs && tsc --noEmit",
     "dev": "vite demo"
   },
   "dependencies": {
     "d3-geo": "^3.1.2",
     "daxlang": "file:../daxlang",
     "fflate": "^0.8.3",
+    "jquery": "^3.8.0",
+    "lodash": "^4.18.1",
     "topojson-client": "^3.1.0",
     "us-atlas": "^3.0.1",
     "world-atlas": "^2.0.2"
