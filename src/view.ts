@@ -1,12 +1,13 @@
 import { Ctx, DateTime, DaxError, compare, type Value } from 'daxlang';
 import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.js';
-import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type ChartData, type Dot, type Series } from './charts.js';
+import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type RefLine, type ChartData, type Dot, type Series } from './charts.js';
 import { readPbix, type PbixFile } from './file.js';
 import { drawMap, geographyOf } from './map.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
 import { fieldOf, lit, slicerFilter, type Bookmark, type FieldExpr, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
 import type { PbixTable } from './model.js';
+import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
 
@@ -47,6 +48,8 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
   }, 30);
   return { destroy() { clearTimeout(timer); view.destroy(); root.remove(); } };
 }
+
+interface CellRules { by: Map<string, Json>; extra: { key: string; expression: string }[] }
 
 class View {
   private file!: PbixFile;
@@ -190,7 +193,7 @@ class View {
       if (typeof bg === 'string' && on !== false && /^#[0-9a-f]{6}$/i.test(bg)) { box.style.background = bg; box.style.color = dark(bg) ? '#fff' : '#222'; }
       canvas.append(box);
       let bh = ht;
-      const title = v.titleShown === false ? undefined : v.title ?? (TITLED.test(v.type) ? autoTitle(v) : undefined);
+      const title = v.titleShown === false ? undefined : v.titleExpr ? ' ' : v.title ?? (TITLED.test(v.type) ? autoTitle(v) : undefined);
       if (title && !plain) { box.append(h('div', { class: 'pv-title' }, title)); bh -= 24; }
       const inner = h('div', { class: 'pv-inner' });
       box.append(inner);
@@ -381,6 +384,9 @@ class View {
       const saved = this.saved(p).filter(f => { const r = this.binding!.columnOf(f.field); return !(ref && r && pickKey(r) === pickKey(ref)); });
       const filters = [...this.reportFilters(), ...this.pageFilters(p), ...saved, ...v.filters];
       const { ctx, after, missed } = this.binding.context(filters, picks);
+      // A title a measure works out, in the visual's own filters.
+      const head = box.parentElement?.querySelector(':scope > .pv-title'), te = v.titleExpr && this.binding.expressionOf(v.titleExpr);
+      if (head && te && v.titleShown !== false) { const r = this.binding.engine.query([], [{ name: 't', expression: te }], ctx); head.textContent = r.errors[0] ? v.title ?? '' : show(r.rows[0]?.[0] ?? null); }
       // A chart picked in another chart shows the picked part over its faded whole.
       this.hl = undefined;
       const others = [...picks.keys()].filter(k => this.pickFrom.has(k) && this.pickFrom.get(k) !== v.id);
@@ -696,7 +702,10 @@ class View {
     switch (v.type) {
       case 'card': case 'cardVisual': case 'multiRowCard': {
         const roles = Object.keys(v.roles), by = v.type === 'multiRowCard' ? ['Values'] : v.type === 'cardVisual' ? ['Rows'] : [];
-        const d = b.data(v, by, roles, ctx, after, { max: 60 });
+        const cr = this.pointRules(v, 'labels', 'color'), rule = cr.rule ?? [...cr.byRef.values()][0] ?? v.objects?.labels?.find((o: Json) => o.properties?.color)?.properties?.color;
+        const extra = rule ? inputsOf(rule).filter(i => !i.ref).flatMap(i => { const expression = b.ruleExpression(i.field); return expression ? [{ key: i.key, expression }] : []; }) : [];
+        const d = b.data(v, by, roles, ctx, after, { max: 60, extra });
+        const look = this.looker(d.rows, d.extra).at;
         // A card may show a column: its one value.
         const single = v.type === 'card' ? Object.values(v.roles).flat().map(x => b.columnOf(x.field)).find(x => x) : undefined;
         if (single && !d.measures.length) { const t = b.engine.query([single], [], ctx, { max: 2 }); box.append(h('div', { class: 'pv-card' }, h('div', { class: 'pv-value' }, t.rows.length === 1 ? show(t.rows[0][0], b.col(single)?.format) : t.rows.length ? show(t.rows[0][0]) : ''))); return done(d); }
@@ -707,9 +716,11 @@ class View {
           const row = h('div', { class: 'pv-cardrow' });
           if (d.groups.length) row.append(h('div', { class: 'pv-cardname' }, d.groups.map((g, i) => show(r[i], g.format)).join(' · ')));
           d.measures.forEach((m, i) => {
-            const x = r[d.groups.length + i], n = h('div', { class: 'pv-value' }, m.error ? '—' : typeof x === 'number' && !(m.format && /%/.test(m.format)) && Math.abs(x) >= 1e4 ? short(x, m.format) : show(x, m.format));
+            const x = r[d.groups.length + i], f = this.fmtOf(d, i, r), n = h('div', { class: 'pv-value' }, m.error ? '—' : typeof x === 'number' && !(f && /%/.test(f)) && Math.abs(x) >= 1e4 ? short(x, f) : show(x, f));
             n.style.fontSize = `${size}px`;
-            if (m.error) n.title = fill(this.s.formulaFailed, { why: m.error }); else n.title = show(x, m.format);
+            const c = rule && colorOf(rule, look(r), this.colors());
+            if (c) n.style.color = c;
+            if (m.error) n.title = fill(this.s.formulaFailed, { why: m.error }); else n.title = show(x, f);
             row.append(h('div', { class: 'pv-card' }, n, h('div', { class: 'pv-label' }, m.label)));
           });
           wrap.append(row);
@@ -748,24 +759,28 @@ class View {
       case 'slicer': case 'advancedSlicerVisual': case 'listSlicer': return this.slicer(v, box, ctx, redraw, page);
       case 'textSlicer': return this.textSlicer(v, box, ctx, redraw);
       case 'table': case 'tableEx': {
-        const proj = Object.values(v.roles).flat(), d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 2000 });
+        const proj = Object.values(v.roles).flat(), rules = this.cellRules(v), d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 2000, extra: rules.extra });
         this.sortRows(v, d);
-        box.append(this.grid(d, proj.map(x => x.label)));
+        const refOf = (label: string) => proj.find(x => x.label === label)?.ref ?? '';
+        const heads = [...d.groups, ...d.measures].map(x => refOf(x.label));
+        box.append(this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => heads.indexOf(ref)), refOf));
         return done(d);
       }
       case 'pivotTable': return this.matrix(v, box, ctx, after);
       case 'pieChart': case 'donutChart': case 'treemap': case 'funnel': {
-        const by = v.type === 'treemap' ? ['Group'] : ['Category'], d = b.data(v, by.concat('Series').slice(0, v.roles[by[0]]?.length ? 1 : 2), ['Y', 'Values'], ctx, after, { levels: 1, max: 1000 });
+        const pr = this.pointRules(v), by = v.type === 'treemap' ? ['Group'] : ['Category'], d = b.data(v, by.concat('Series').slice(0, v.roles[by[0]]?.length ? 1 : 2), ['Y', 'Values'], ctx, after, { levels: 1, max: 1000, extra: pr.extra });
         if (failed(d)) return done(d);
         const k = d.groups.length;
         if (!k) { // Several measures, one slice each.
-          const c: ChartData = { labels: d.measures.map(m => m.label), series: [{ name: '', values: d.measures.map((_, i) => toNum(d.rows[0]?.[i] ?? null)), color: col[0], format: d.measures[0]?.format }], w, h: ht, colors: col };
+          const refs = d.measures.map(m => Object.values(v.roles).flat().find(p => p.label === m.label)?.ref ?? ''), fixed = refs.map((r, i) => { const c = pr.byRef.get(r); return (c && colorOf(c, () => undefined, this.colors())) || col[i % col.length]; });
+          const c: ChartData = { labels: d.measures.map(m => m.label), series: [{ name: '', values: d.measures.map((_, i) => toNum(d.rows[0]?.[i] ?? null)), color: col[0], colors: v.type === 'funnel' ? fixed : undefined, format: d.measures[0]?.format }], w, h: ht, colors: fixed };
           box.append(v.type === 'treemap' ? treemap(c, {}) : v.type === 'funnel' ? axisChart(c, { horizontal: true }) : pieChart(c, { donut: v.type === 'donutChart' }));
           return done(d);
         }
         if (v.type === 'funnel' && !v.sort.length) d.rows.sort((x, y) => b.sorter(d.groups[0].ref)(x[0], y[0])); else this.sortRows(v, d, true);
         if (!d.rows.length) return this.empty(box, d);
-        const c: ChartData = { labels: d.rows.map(r => show(r[0], d.groups[0].format) || '(blank)'), series: [{ name: d.measures[0]?.label ?? '', values: d.rows.map(r => toNum(r[k])), color: col[0], format: d.measures[0]?.format }], w, h: ht, colors: col };
+        const look = this.looker(d.rows, d.extra).at, ruled = pr.rule ? d.rows.map((r, i) => colorOf(pr.rule, look(r), this.colors()) ?? col[i % col.length]) : undefined;
+        const c: ChartData = { labels: d.rows.map(r => show(r[0], d.groups[0].format) || '(blank)'), series: [{ name: d.measures[0]?.label ?? '', values: d.rows.map(r => toNum(r[k])), color: col[0], format: d.measures[0]?.format }], w, h: ht, colors: ruled ?? col };
         const o = this.picker(d, redraw);
         box.append(v.type === 'treemap' ? treemap(c, o) : v.type === 'funnel' ? axisChart(c, { ...o, horizontal: true }) : pieChart(c, { ...o, donut: v.type === 'donutChart' }));
         return done(d);
@@ -787,6 +802,7 @@ class View {
       }
     }
     const kind = AXIS[v.type];
+    if (kind && v.roles.Category?.length && v.roles.Rows?.some(p => b.columnOf(p.field))) return this.multiples(v, box, w, ht, ctx, after, redraw, kind);
     if (kind) return this.axis(v, box, w, ht, ctx, after, redraw, kind);
     if (MAPS.test(v.type) || (v.roles.latitude && v.roles.longitude)) { const r = this.mapVisual(v, box, w, ht, ctx, after, redraw); if (r) return r; }
     const pkg = this.file.report!.custom.get(v.type);
@@ -846,6 +862,29 @@ class View {
   }
 
   private drillOn?: (value: Value) => void;
+  /** Small multiples: the same chart once per value of a field, in a grid. */
+  private multiples(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, kind: AxisKind) {
+    const b = this.binding!, p = v.roles.Rows!.find(x => b.columnOf(x.field))!, ref = b.columnOf(p.field)!;
+    const layout = v.objects?.smallMultiplesLayout?.[0]?.properties ?? {}, most = Number(lit(layout.maxSmallMultiples?.expr ?? layout.maxSmallMultiples) ?? 0) || 9;
+    const vals = b.engine.query([ref], [], ctx, { max: 500 }).rows.map(r => r[0]).sort(b.sorter(ref)).slice(0, Math.min(most, 24));
+    const cols = Math.max(1, Math.min(vals.length, Number(lit(layout.columnCount?.expr ?? layout.columnCount) ?? 0) || Math.ceil(Math.sqrt(vals.length * (w / Math.max(1, ht)))))), rows = Math.ceil(vals.length / cols);
+    const cw = Math.max(80, w / cols - 6), ch = Math.max(70, ht / rows - 22);
+    const grid = h('div', { class: 'pv-multi' });
+    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    let missed = 0, cut = false;
+    vals.forEach((x, i) => {
+      const cell = h('div', { class: 'pv-multicell' }), inner = h('div');
+      cell.append(h('div', { class: 'pv-multihead' }, show(x, b.col(ref)?.format) || '(blank)'), inner);
+      grid.append(cell);
+      try {
+        const r = this.axis({ ...v, id: `${v.id}#${i}`, roles: { ...v.roles, Rows: [] } }, inner, cw, ch, b.engine.context([{ ...ref, values: [x] }], ctx), after, redraw, kind);
+        missed = Math.max(missed, r.missed); cut ||= r.cut;
+      } catch (e) { inner.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); }
+    });
+    box.append(grid);
+    return { missed, cut };
+  }
+
   private axis(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, kind: AxisKind) {
     const b = this.binding!, col = this.colors();
     const cat = v.roles.Category?.length ? 'Category' : v.roles.Rows?.length ? 'Rows' : 'Category';
@@ -863,7 +902,7 @@ class View {
         h('span', { class: 'pv-small' }, [...dr.into.map(x => show(x.value)), levels[Math.min(dr.level, levels.length - 1)].label].join(' › '))));
       this.drillOn = (value: Value) => { const ref = b.columnOf(levels[dr.level].field)!; if (dr.level < levels.length - 1) set({ level: dr.level + 1, into: [...dr.into, { key: pickKey(ref), ref, value }] }); };
     } else this.drillOn = undefined;
-    const d = b.data(vv, [cat, 'Series'], ['Y', 'Y2'], ctx, after, { levels: 1, max: 5000 });
+    const pr = this.pointRules(v), d = b.data(vv, [cat, 'Series'], ['Y', 'Y2'], ctx, after, { levels: 1, max: 5000, extra: pr.extra });
     let hld: typeof d | undefined;
     if (hlCtx) { let hc = hlCtx; for (const x of dr.into) hc = b.engine.context([{ ...x.ref, values: [x.value] }], hc); hld = b.data(vv, [cat, 'Series'], ['Y', 'Y2'], hc, after, { levels: 1, max: 5000 }); }
     const errs = d.measures.filter(m => m.error);
@@ -887,24 +926,32 @@ class View {
       labels = cats.map(x => show(x, d.groups[0].format) || '(blank)');
     } else { cats = [null]; labels = ['']; }
     const index = new Map(labels.map((l, i) => [l, i])), lab = (r: Value[]) => (hasCat ? show(r[0], d.groups[0].format) || '(blank)' : '');
+    const palette = this.colors(), look = this.looker(d.rows, (d as { extra?: Record<string, number> }).extra ?? {}).at, refOfSeries: string[] = [];
     const add = (name: string, mi: number, pick: (r: Value[]) => boolean, color: string) => {
       const m = d.measures[mi], values = new Array<number | null>(labels.length).fill(null);
       for (const r of d.rows) if (pick(r)) { const i = index.get(lab(r)); if (i !== undefined) values[i] = toNum(r[k + mi]); }
       const second = m.role === 'Y2';
       let hl: (number | null)[] | undefined;
       if (hld) { hl = new Array<number | null>(labels.length).fill(0); for (const r of hld.rows) if (pick(r)) { const i = index.get(lab(r)); if (i !== undefined) hl[i] = toNum(r[k + mi]); } }
-      series.push({ hl, name, values, color, format: m.format, line: kind.line === 'all' || (kind.line === 'second' && second), second: second && kind.line === 'second' && d.measures.some(x => x.role === 'Y') });
+      // A colour per point from a rule, when the chart has no legend to colour by.
+      let colors: (string | undefined)[] | undefined;
+      if (pr.rule && !hasSer) { colors = new Array(labels.length); for (const r of d.rows) if (pick(r)) { const i = index.get(lab(r)); if (i !== undefined) colors[i] = colorOf(pr.rule, look(r), palette); } }
+      const own = vv.roles.Y?.concat(vv.roles.Y2 ?? []).find(p => p.label === m.label)?.ref, fixed = !hasSer && own && pr.byRef.get(own);
+      if (fixed) color = colorOf(fixed, () => undefined, palette) ?? color;
+      refOfSeries.push(own ?? '');
+      series.push({ hl, colors, name, values, color, format: this.fmtOf(d, mi, d.rows.find(pick)), line: kind.line === 'all' || (kind.line === 'second' && second), second: second && kind.line === 'second' && d.measures.some(x => x.role === 'Y') });
     };
     const si = hasCat ? 1 : 0;
     d.measures.forEach((m, mi) => {
       if (m.error) return;
       if (hasSer && !(kind.line === 'second' && m.role === 'Y2')) {
         const c = b.sorter(d.groups[si].ref), names = [...new Map(d.rows.map(r => [show(r[si]), r[si]])).values()].sort(c).slice(0, 40);
-        for (const n of names) add(show(n, d.groups[si].format) || '(blank)', mi, r => compare(r[si], n) === 0, col[series.length % col.length]);
+        // A rule on the legend gives each series one colour, from its first row.
+        for (const n of names) { const first = pr.rule && d.rows.find(r => compare(r[si], n) === 0); add(show(n, d.groups[si].format) || '(blank)', mi, r => compare(r[si], n) === 0, (first && colorOf(pr.rule, look(first), palette)) || col[series.length % col.length]); }
       } else add(m.label, mi, () => true, col[series.length % col.length]);
     });
     const c: ChartData = { labels, series, w, h: ht, legend: hasSer || d.measures.length > 1 };
-    const o: BarOptions = { horizontal: kind.horizontal, stack: kind.stack, area: kind.area };
+    const o: BarOptions = { horizontal: kind.horizontal, stack: kind.stack, area: kind.area, labels: this.labelsOn(v), refs: this.refLines(v, series, refOfSeries, palette) };
     if (hasCat) {
       const key = pickKey(d.groups[0].ref), now = this.picks.get(key);
       if (now) o.picked = new Set(cats.map((x, i) => (now.some(n => compare(n, x) === 0) ? i : -1)).filter(i => i >= 0));
@@ -1019,25 +1066,139 @@ class View {
     } catch { return undefined; }
   }
 
+  /** Rules on a table's columns (colours, data bars, icons), by the column's query name, and what they need worked out. */
+  private cellRules(v: Visual): CellRules {
+    const b = this.binding!, by = new Map<string, Json>();
+    for (const k of ['values', 'columnFormatting']) for (const o of v.objects?.[k] ?? []) {
+      const ref = o.selector?.metadata, p = o.properties ?? {};
+      if (!ref) continue;
+      const cur = by.get(ref) ?? {};
+      for (const n of ['backColor', 'fontColor', 'icon', 'dataBars']) if (p[n] !== undefined) cur[n] = p[n];
+      if (Object.keys(cur).length) by.set(ref, cur);
+    }
+    const inputs = inputsOf([...by.values()]);
+    return { by, extra: inputs.filter(i => !i.ref).flatMap(i => { const expression = b.ruleExpression(i.field); return expression ? [{ key: i.key, expression }] : []; }) };
+  }
+
+  /** Rule lookups on rows: the value an input has on a row, with its lowest and highest over all rows. */
+  private looker(rows: Value[][], at: Record<string, number>, refAt: (ref: string) => number = () => -1) {
+    const ranges = new Map<number, { min: number; max: number }>();
+    const range = (i: number) => {
+      let r = ranges.get(i);
+      if (!r) { let min = Infinity, max = -Infinity; for (const x of rows) { const n = toNum(x[i]); if (n !== null) { min = Math.min(min, n); max = Math.max(max, n); } } r = min <= max ? { min, max } : { min: 0, max: 0 }; ranges.set(i, r); }
+      return r;
+    };
+    return { range, at: (row: Value[]): Lookup => e => {
+      const i = e?.SelectRef ? refAt(e.SelectRef.ExpressionName) : at[keyOf(e)] ?? -1;
+      return i >= 0 && i < row.length ? { value: row[i], ...range(i) } : undefined;
+    } };
+  }
+
+  /** The format of measure `mi` on a row: worked out per row when the model says so. */
+  private fmtOf(d: Data, mi: number, row: Value[] | undefined): string | undefined {
+    const at = (d as { extra?: Record<string, number> }).extra?.[`fmt:${mi}`], f = at !== undefined ? row?.[at] : undefined;
+    return typeof f === 'string' && f ? f : d.measures[mi]?.format;
+  }
+
+  /** Whether a chart shows its data labels. */
+  private labelsOn(v: Visual): boolean {
+    return (v.objects?.labels ?? []).some((o: Json) => !o.selector && lit(o.properties?.show?.expr ?? o.properties?.show) === true);
+  }
+
+  /** Constant lines, analytics lines (min, max, average...) and the trend line of a chart. */
+  private refLines(v: Visual, series: Series[], refs: string[], palette: string[]): RefLine[] {
+    const out: RefLine[] = [], val = (x: Json) => lit(x?.expr ?? x), none = () => undefined;
+    const on = (o: Json) => val(o.properties?.show) !== false;
+    for (const o of v.objects?.y1AxisReferenceLine ?? []) {
+      const p = o.properties ?? {}, n = toNum(val(p.value) as Value);
+      if (!on(o) || p.show === undefined || n === null) continue;
+      out.push({ value: n, color: colorOf(p.lineColor, none, palette) ?? '#666', label: val(p.dataLabelShow) === true ? short(n, series[0]?.format) : undefined, dash: val(p.style) !== "'solid'" });
+    }
+    for (const o of v.objects?.referenceLine ?? []) {
+      const p = o.properties ?? {}, agg = p.value?.expr?.Aggregation;
+      if (!on(o) || !agg) continue;
+      const ref = agg.Expression?.SelectRef?.ExpressionName, s = series[Math.max(0, refs.indexOf(ref))];
+      const xs = (s?.values ?? []).filter((x): x is number => x !== null).sort((a, b) => a - b);
+      if (!xs.length) continue;
+      const sum = xs.reduce((a, b) => a + b, 0), mid = xs.length >> 1;
+      const n = [sum, sum / xs.length, xs.length, xs[0], xs.at(-1)!, xs.length, xs.length % 2 ? xs[mid] : (xs[mid - 1] + xs[mid]) / 2][agg.Function as number];
+      if (n === undefined) continue;
+      out.push({ value: n, color: colorOf(p.lineColor, none, palette) ?? '#666', label: val(p.dataLabelShow) === true ? short(n, s.format) : undefined, dash: true, second: s.second });
+    }
+    if ((v.objects?.trend ?? []).some((o: Json) => val(o.properties?.show) === true)) for (const s of series.slice(0, 3)) {
+      // A straight line fitted to the points.
+      const pts = s.values.map((y, x) => [x, y] as const).filter((q): q is readonly [number, number] => q[1] !== null);
+      if (pts.length < 2) continue;
+      const n = pts.length, mx = pts.reduce((a, q) => a + q[0], 0) / n, my = pts.reduce((a, q) => a + q[1], 0) / n;
+      const k = pts.reduce((a, q) => a + (q[0] - mx) * (q[1] - my), 0) / (pts.reduce((a, q) => a + (q[0] - mx) ** 2, 0) || 1);
+      out.push({ values: s.values.map((_, x) => my + k * (x - mx)), color: s.color, label: s.name, second: s.second });
+    }
+    return out;
+  }
+
+  /** Rules on a chart's points: a colour per measure, and a colour per point worked out by a rule. */
+  private pointRules(v: Visual, prop = 'dataPoint', name = 'fill') {
+    const b = this.binding!, byRef = new Map<string, Json>();
+    let rule: Json | undefined;
+    for (const o of v.objects?.[prop] ?? []) {
+      const c = o.properties?.[name];
+      if (!c) continue;
+      if (o.selector?.metadata && !o.selector.data) byRef.set(o.selector.metadata, c);
+      else if (o.selector?.data) rule = c;
+    }
+    const extra = rule ? inputsOf(rule).filter(i => !i.ref).flatMap(i => { const expression = b.ruleExpression(i.field); return expression ? [{ key: i.key, expression }] : []; }) : [];
+    return { byRef, rule, extra };
+  }
+
+  /** A function that dresses one cell by the rules of its column, given the whole row. */
+  private painter(rules: CellRules, d: Data, at: Record<string, number>, refAt: (ref: string) => number) {
+    if (!rules.by.size) return undefined;
+    const { range, at: lookAt } = this.looker(d.rows, at, refAt);
+    const palette = this.colors();
+    return (td: HTMLElement, ref: string, row: Value[], own: number) => {
+      const p = rules.by.get(ref);
+      if (!p) return;
+      const look = lookAt(row);
+      const back = p.backColor && colorOf(p.backColor, look, palette), font = p.fontColor && colorOf(p.fontColor, look, palette);
+      if (back) td.style.backgroundColor = back;
+      if (font) td.style.color = font;
+      const bars = p.dataBars, x = toNum(row[own]);
+      if (bars && x !== null) {
+        const r = range(own), span = Math.max(Math.abs(r.min), Math.abs(r.max)) || 1, pct = Math.round(Math.abs(x) / span * 100);
+        const c = colorOf(x < 0 ? bars.negativeColor : bars.positiveColor, look, palette) ?? (x < 0 ? '#f8696b' : '#63be7b');
+        td.style.backgroundImage = `linear-gradient(to ${x < 0 ? 'left' : 'right'}, ${c} ${pct}%, transparent ${pct}%)`;
+        if (lit(bars.hideText?.expr ?? bars.hideText) === true) td.textContent = '';
+      }
+      const ic = p.icon && iconOf(valueOf(p.icon.value?.expr ?? p.icon.value, look));
+      if (ic) {
+        const mark = h('span', { class: 'pv-icon', 'aria-hidden': 'true' }, ic.ch);
+        mark.style.color = ic.color;
+        const layout = lit(p.icon.layout?.expr ?? p.icon.layout);
+        if (layout === 'IconOnly') td.replaceChildren(mark); else if (layout === 'Before') td.prepend(mark); else td.append(mark);
+      }
+    };
+  }
+
   private cell(x: Value, f?: string) {
     // A picture written into the value itself (stars, sparklines); pictures on the web are not fetched.
     if (typeof x === 'string' && /^data:image\/(svg\+xml|png|jpeg|gif|webp)[;,]/i.test(x)) return h('td', {}, h('img', { src: /^data:image\/svg\+xml;utf8,/i.test(x) ? `data:image/svg+xml,${encodeURIComponent(x.slice(x.indexOf(',') + 1))}` : x, alt: '', class: 'pv-cellimg' }));
     return h('td', typeof x === 'number' ? { class: 'pv-num' } : {}, show(x, f));
   }
 
-  private grid(d: Data, order: string[]): HTMLElement {
+  private grid(d: Data, order: string[], paint?: (td: HTMLElement, ref: string, row: Value[], own: number) => void, refOf?: (label: string) => string): HTMLElement {
     const heads = [...d.groups.map((g, i) => ({ label: g.label, i, f: g.format, error: undefined as string | undefined })), ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, f: m.format, error: m.error }))];
     heads.sort((x, y) => order.indexOf(x.label) - order.indexOf(y.label));
     if (!d.rows.length) return h('p', { class: 'pv-small' }, this.s.noRows);
     return h('div', { class: 'pv-scroll', tabindex: 0 }, h('table', { class: 'pv-table' },
       h('thead', {}, h('tr', {}, ...heads.map(x => h('th', { scope: 'col', title: x.error ? fill(this.s.formulaFailed, { why: x.error }) : undefined }, x.label + (x.error ? ' !' : ''))))),
-      h('tbody', {}, ...d.rows.slice(0, 500).map(r => h('tr', {}, ...heads.map(x => this.cell(r[x.i], x.f)))))));
+      h('tbody', {}, ...d.rows.slice(0, 500).map(r => h('tr', {}, ...heads.map(x => { const td = this.cell(r[x.i], x.i >= d.groups.length ? this.fmtOf(d, x.i - d.groups.length, r) : x.f); paint?.(td, refOf?.(x.label) ?? '', r, x.i); return td; }))))));
   }
 
   private matrix(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[]) {
     const b = this.binding!, rowFields = (v.roles.Rows ?? []).filter(p => b.columnOf(p.field)), one = (n: number): Visual => ({ ...v, roles: { ...v.roles, Rows: rowFields.slice(0, n), Columns: (v.roles.Columns ?? []).slice(0, 1) } });
     const hasCols = (v.roles.Columns ?? []).some(p => b.columnOf(p.field));
-    const load = (n: number, c: Ctx) => b.data(one(n), hasCols ? ['Rows', 'Columns'] : ['Rows'], ['Values'], c, after, { max: 4000 });
+    const rules = this.cellRules(v), vals = v.roles.Values ?? [];
+    const load = (n: number, c: Ctx) => b.data(one(n), hasCols ? ['Rows', 'Columns'] : ['Rows'], ['Values'], c, after, { max: 4000, extra: rules.extra });
     const top = load(1, ctx), k = top.groups.length, m = top.measures.length, colAt = hasCols ? k - 1 : -1;
     if (!top.rows.length) return this.empty(box, top);
     const cols: Value[] = hasCols ? [...new Map(top.rows.map(r => [show(r[colAt]), r[colAt]])).values()].sort(b.sorter(top.groups[colAt].ref)).slice(0, 60) : [null];
@@ -1046,7 +1207,8 @@ class View {
     if (m > 1 || !hasCols) head.append(h('tr', {}, h('th', { scope: 'col' }, hasCols ? '' : rowFields[0]?.label ?? ''), ...cols.flatMap(() => top.measures.map(x => h('th', { scope: 'col', title: x.error && fill(this.s.formulaFailed, { why: x.error }) }, x.label + (x.error ? ' !' : ''))))));
     const addRows = (d: Data, depth: number, before: Node | null, path: Value[]) => {
       const gi = depth, kk = d.groups.length, ci = hasCols ? kk - 1 : -1, rows = new Map<string, { v: Value; cells: Map<string, Value[]> }>();
-      for (const r of d.rows) { const l = show(r[gi], d.groups[gi]?.format); let x = rows.get(l); if (!x) rows.set(l, (x = { v: r[gi], cells: new Map() })); x.cells.set(hasCols ? show(r[ci]) : '', r.slice(kk)); }
+      const refs = d.measures.map(x => vals.find(p => p.label === x.label)?.ref ?? ''), paint = this.painter(rules, d, (d as Data & { extra: Record<string, number> }).extra ?? {}, ref => { const i = refs.indexOf(ref); return i < 0 ? -1 : kk + i; });
+      for (const r of d.rows) { const l = show(r[gi], d.groups[gi]?.format); let x = rows.get(l); if (!x) rows.set(l, (x = { v: r[gi], cells: new Map() })); x.cells.set(hasCols ? show(r[ci]) : '', r); }
       const list = [...rows.values()];
       const f = v.sort[0], mi = f ? d.measures.findIndex(x => (v.roles.Values ?? []).some(p => p.label === x.label && JSON.stringify(p.field) === JSON.stringify(f.field))) : -1;
       if (mi >= 0 && !hasCols) list.sort((x, y) => compare([...x.cells.values()][0][mi], [...y.cells.values()][0][mi]) * (f.desc ? -1 : 1)); else if (d.groups[gi]) list.sort((x, y) => b.sorter(d.groups[gi].ref)(x.v, y.v));
@@ -1070,7 +1232,7 @@ class View {
           th.append(btn);
         }
         th.append(show(x.v, d.groups[gi]?.format) || '(blank)');
-        for (const c of cols) { const vals = x.cells.get(hasCols ? show(c) : ''); for (let i = 0; i < m; i++) tr.append(this.cell(vals?.[i] ?? null, d.measures[i].format)); }
+        for (const c of cols) { const r = x.cells.get(hasCols ? show(c) : ''); for (let i = 0; i < m; i++) { const td = this.cell(r?.[kk + i] ?? null, this.fmtOf(d, i, r)); if (r) paint?.(td, refs[i], r, kk + i); tr.append(td); } }
         body.insertBefore(tr, before);
       }
     };

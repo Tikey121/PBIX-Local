@@ -10,7 +10,7 @@ export function svg(tag: string, a: Attrs = {}, ...kids: (Node | string)[]): SVG
   e.append(...kids);
   return e;
 }
-export interface Series { /** The part picked elsewhere on the page, drawn over the faded whole. */ hl?: (number | null)[]; name: string; values: (number | null)[]; color: string; format?: string; line?: boolean; second?: boolean }
+export interface Series { /** The part picked elsewhere on the page, drawn over the faded whole. */ hl?: (number | null)[]; /** A colour per point, from a formatting rule. */ colors?: (string | undefined)[]; name: string; values: (number | null)[]; color: string; format?: string; line?: boolean; second?: boolean }
 export interface ChartData { labels: string[]; series: Series[]; w: number; h: number; legend?: boolean }
 
 export const toNum = (v: Value): number | null => (v === null || typeof v === 'string' ? null : typeof v === 'boolean' ? Number(v) : v instanceof DateTime ? v.v : Number.isFinite(v) ? v : null);
@@ -66,7 +66,9 @@ function frame(c: ChartData): { root: SVGElement; top: number } {
 }
 
 export type Stack = 'none' | 'stacked' | 'full';
-export interface BarOptions { horizontal?: boolean; stack?: Stack; area?: boolean; onPick?: (i: number) => void; picked?: Set<number>; labels?: boolean }
+/** A line across the value axis: a constant, an average, a trend. */
+export interface RefLine { value?: number; color: string; label?: string; dash?: boolean; /** A trend: a value per category instead. */ values?: (number | null)[]; second?: boolean }
+export interface BarOptions { horizontal?: boolean; stack?: Stack; area?: boolean; onPick?: (i: number) => void; picked?: Set<number>; labels?: boolean; refs?: RefLine[] }
 
 /** Columns, bars, lines, areas and their mixtures. */
 export function axisChart(c: ChartData, o: BarOptions): SVGElement {
@@ -102,6 +104,7 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
     const rowH = Math.max(stack === 'none' ? 8 + 8 * bars.length : 18, (c.h - top - axis) / Math.max(1, n)), H = top + rowH * n + axis;
     root.setAttribute('viewBox', `0 0 ${c.w} ${H}`);
     root.setAttribute('height', String(Math.round(H)));
+    for (const r of o.refs ?? []) if (r.value !== undefined && r.value >= a && r.value <= z) root.append(svg('line', { x1: X(r.value), x2: X(r.value), y1: top, y2: H - axis, stroke: r.color, 'stroke-width': 1.5, ...(r.dash ? { 'stroke-dasharray': '4 3' } : {}) }, tip(r.label ?? '')), ...(r.label ? [svg('text', { x: X(r.value) + 3, y: top + 10, class: 'pv-t pv-lab', style: `fill:${r.color}` }, r.label)] : []));
     for (const k of t) root.append(svg('line', { x1: X(k), x2: X(k), y1: top, y2: H - axis, class: 'pv-grid' }), svg('text', { x: X(k), y: H - 5, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, short(k, fmt)));
     c.labels.forEach((l, i) => {
       const y = top + i * rowH, g = svg('g', { class: o.picked?.size && !o.picked.has(i) ? 'pv-off' : '' });
@@ -114,8 +117,9 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
         const from = stack === 'none' ? Math.max(a, 0) : v >= 0 ? p : m, to = stack === 'none' ? v : from + v;
         if (v >= 0) p = to; else m = to;
         const hv = s.hl ? s.hl[i] ?? 0 : undefined, yy = stack === 'none' ? y0 + k * each : y0, hh = Math.max(1, each - (stack === 'none' ? 1 : 0));
-        g.append(svg('rect', { x: Math.min(X(from), X(to)), y: yy, width: Math.max(0.5, Math.abs(X(to) - X(from))), height: hh, fill: s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
-        if (hv) g.append(svg('rect', { x: Math.min(X(from), X(from + hv)), y: yy, width: Math.max(0.5, Math.abs(X(from + hv) - X(from))), height: hh, fill: s.color, 'pointer-events': 'none' }));
+        g.append(svg('rect', { x: Math.min(X(from), X(to)), y: yy, width: Math.max(0.5, Math.abs(X(to) - X(from))), height: hh, fill: s.colors?.[i] ?? s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
+        if (hv) g.append(svg('rect', { x: Math.min(X(from), X(from + hv)), y: yy, width: Math.max(0.5, Math.abs(X(from + hv) - X(from))), height: hh, fill: s.colors?.[i] ?? s.color, 'pointer-events': 'none' }));
+        if (o.labels && hh >= 9 && stack === 'none') g.append(svg('text', { x: X(to) + (v >= 0 ? 3 : -3), y: yy + hh / 2 + 4, class: 'pv-t pv-lab', 'text-anchor': v >= 0 ? 'start' : 'end' }, short(s.values[i]!, s.format)));
       });
       click(g, o, i);
       root.append(g);
@@ -148,8 +152,9 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
       const from = stack === 'none' ? Math.max(a, 0) : v >= 0 ? p : m, to = stack === 'none' ? v : from + v;
       if (v >= 0) p = to; else m = to;
       const hv = s.hl ? s.hl[i] ?? 0 : undefined, xx = cx - bw / 2 + (stack === 'none' ? k * each : 0), ww = Math.max(0.5, each - (stack === 'none' && each > 4 ? 1 : 0));
-      g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(to)), width: ww, height: Math.max(0.5, Math.abs(Y(to) - Y(from))), fill: s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
-      if (hv) g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(from + hv)), width: ww, height: Math.max(0.5, Math.abs(Y(from + hv) - Y(from))), fill: s.color, 'pointer-events': 'none' }));
+      g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(to)), width: ww, height: Math.max(0.5, Math.abs(Y(to) - Y(from))), fill: s.colors?.[i] ?? s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
+      if (hv) g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(from + hv)), width: ww, height: Math.max(0.5, Math.abs(Y(from + hv) - Y(from))), fill: s.colors?.[i] ?? s.color, 'pointer-events': 'none' }));
+      if (o.labels && stack === 'none' && each >= textW(short(s.values[i]!, s.format)) * 0.8) g.append(svg('text', { x: xx + ww / 2, y: v >= 0 ? Y(to) - 3 : Y(to) + 11, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format)));
     });
     click(g, o, i);
     root.append(g);
@@ -168,7 +173,16 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
       if (stacked) s.values.forEach((_, i) => { under[i] += val(s, i) ?? 0; });
     }
     root.append(svg('path', { d: path(pts), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
-    pts.forEach((p, i) => { if (p) root.append(svg('circle', { cx: p[0], cy: p[1], r: n > 60 ? 4 : 5, fill: s.color, 'fill-opacity': n === 1 ? 1 : 0 }, tip(`${c.labels[i]}\n${s.name}: ${show(s.values[i], s.format)}`))); });
+    pts.forEach((p, i) => { if (p) root.append(svg('circle', { cx: p[0], cy: p[1], r: n > 60 ? 4 : 5, fill: s.colors?.[i] ?? s.color, 'fill-opacity': n === 1 || s.colors?.[i] ? 1 : 0 }, tip(`${c.labels[i]}\n${s.name}: ${show(s.values[i], s.format)}`))); });
+    // Labels on a line, as many as fit.
+    if (o.labels && !stacked) { const step = Math.max(1, Math.ceil(40 / band)); pts.forEach((p, i) => { if (p && i % step === 0) root.append(svg('text', { x: p[0], y: p[1] - 7, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format))); }); }
+  }
+  for (const r of o.refs ?? []) {
+    const yy = r.second && t2.length ? Y2 : Y;
+    if (r.values) { const pts = r.values.map((v, i): [number, number] | null => (v === null ? null : [x0 + band * (i + 0.5), yy(v)])); root.append(svg('path', { d: path(pts), fill: 'none', stroke: r.color, 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }, tip(r.label ?? ''))); continue; }
+    if (r.value === undefined || r.value < a || r.value > z) continue;
+    root.append(svg('line', { x1: x0, x2: x1, y1: yy(r.value), y2: yy(r.value), stroke: r.color, 'stroke-width': 1.5, ...(r.dash ? { 'stroke-dasharray': '4 3' } : {}) }, tip(r.label ?? '')));
+    if (r.label) root.append(svg('text', { x: x1 - 3, y: yy(r.value) - 4, class: 'pv-t pv-lab', 'text-anchor': 'end', style: `fill:${r.color}` }, r.label));
   }
   return root;
 }

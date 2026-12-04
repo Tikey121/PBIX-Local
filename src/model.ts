@@ -1,7 +1,7 @@
-import { DateTime, type Column, type ColumnData, type ColumnType, type Measure, type Model, type Relationship, type Table, type Value } from 'daxlang';
+import { DateTime, parseFunction, type Column, type ColumnData, type ColumnType, type Measure, type Model, type Relationship, type Table, type Value } from 'daxlang';
 import { abfFiles, inflateModel } from './abf.js';
 import { readDictionary, readIdf, readIdfMeta } from './columns.js';
-import { Sqlite, type Row } from './sqlite.js';
+import { Sqlite, type Cell, type Row } from './sqlite.js';
 
 const TYPES: Record<number, ColumnType> = { 2: 'string', 6: 'int', 8: 'double', 9: 'dateTime', 10: 'decimal', 11: 'boolean', 17: 'binary' };
 
@@ -127,9 +127,19 @@ export function readModel(dataModel: Uint8Array): PbixModel {
     toMany: Number(r.ToCardinality ?? r.ToEndCardinality) === 2,
     both: Number(r.CrossFilteringBehavior) === 2,
   })).filter(r => known.has(r.fromTable) && known.has(r.toTable));
+  // Formats worked out by a formula, for measures (object type 8) and calculation items.
+  const fsd = db.table('FormatStringDefinition');
+  const fmtById = new Map(fsd.map(f => [f.ID, opt(f.Expression)])), fmtOf = (id: unknown, objectId: unknown, type: number) => (id ? fmtById.get(id as Cell) : undefined) ?? opt(fsd.find(f => f.ObjectID === (objectId as typeof f.ObjectID) && Number(f.ObjectType) === type)?.Expression);
   const measures: Measure[] = db.table('Measure').map(m => ({
     name: str(m.Name), table: tname(m.TableID), expression: str(m.Expression), format: opt(m.FormatString), hidden: !!m.IsHidden,
+    formatExpression: fmtOf(m.FormatStringDefinitionID, m.ID, 8),
   }));
+  const items = db.table('CalculationItem');
+  const calcGroups = db.table('CalculationGroup').flatMap(g => {
+    const t = outTables.find(x => x.name === tname(g.TableID)), col = t?.columns.find(c => c.kind === 'data' && c.type === 'string' && !/^Ordinal$/i.test(c.name)) ?? t?.columns.find(c => c.type === 'string');
+    if (!t || !col) return [];
+    return [{ table: t.name, column: col.name, precedence: Number(g.Precedence ?? 0), items: items.filter(i => i.CalculationGroupID === g.ID).sort((a, b) => Number(a.Ordinal ?? 0) - Number(b.Ordinal ?? 0)).map(i => ({ name: str(i.Name), expression: str(i.Expression), formatExpression: fmtOf(i.FormatStringDefinitionID, i.ID, 47), ordinal: Number(i.Ordinal ?? 0) })) }];
+  });
   const levels = db.table('Level');
   const hierarchies = db.table('Hierarchy').filter(h => known.has(tname(h.TableID))).map(h => ({
     table: tname(h.TableID), name: str(h.Name),
@@ -141,7 +151,8 @@ export function readModel(dataModel: Uint8Array): PbixModel {
     filters: perms.filter(p => p.RoleID === r.ID && p.FilterExpression).map(p => ({ table: tname(p.TableID), expression: str(p.FilterExpression) })),
   }));
   return {
-    tables: outTables, measures, relationships: rels, hierarchies, roles,
+    tables: outTables, measures, relationships: rels, hierarchies, roles, calcGroups,
+    functions: db.table('Function').map(f => parseFunction(str(f.Name), str(f.Expression))),
     expressions: db.table('Expression').map(e => ({ name: str(e.Name), text: str(e.Expression) })),
   };
 }

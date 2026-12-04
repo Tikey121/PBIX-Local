@@ -1,0 +1,122 @@
+// Formatting rules: colours by gradient or by condition, data bars, icons, values picked by a formula.
+import { compare, DateTime, type Value } from 'daxlang';
+import { fieldOf, lit, literal, type FieldExpr, type Json } from './report.js';
+
+/** An expression a rule reads, as the formula that works it out per row. */
+export interface Input { key: string; field: FieldExpr; ref?: string }
+
+/** The inputs a property's rule needs: a measure, an aggregation, or a field of the visual. */
+export function inputsOf(prop: Json, out: Input[] = []): Input[] {
+  if (!prop || typeof prop !== 'object') return out;
+  const add = (e: Json) => {
+    if (e?.SelectRef) { out.push({ key: `sel:${e.SelectRef.ExpressionName}`, field: { kind: 'other' }, ref: e.SelectRef.ExpressionName }); return; }
+    const f = fieldOf(e);
+    if (f.kind === 'measure' || f.kind === 'agg' || f.kind === 'column') out.push({ key: JSON.stringify(f), field: f });
+  };
+  if (prop.FillRule?.Input) add(prop.FillRule.Input);
+  if (prop.Measure || prop.Aggregation) add(prop);
+  for (const c of prop.Conditional?.Cases ?? []) for (const side of ['Left', 'Right']) { const x = c.Condition?.Comparison?.[side]; if (x?.Measure || x?.Aggregation || x?.SelectRef || x?.Column) add(x); }
+  for (const v of Object.values(prop)) if (v && typeof v === 'object') inputsOf(v, out);
+  return out.filter((x, i) => out.findIndex(y => y.key === x.key) === i);
+}
+
+export type Lookup = (input: Input | Json) => { value: Value; min: number; max: number } | undefined;
+
+const num = (v: Value) => (typeof v === 'number' ? v : v instanceof DateTime ? v.v : null);
+function hex(c: string, palette: string[]): string | undefined {
+  if (/^#[0-9a-f]{3,8}$/i.test(c)) return c;
+  if (c === 'minColor') return '#f8696b';
+  if (c === 'maxColor') return '#63be7b';
+  if (c === 'midColor') return '#ffeb84';
+  void palette;
+  return undefined;
+}
+const mix = (a: string, b: string, t: number) => {
+  const p = (c: string) => [1, 3, 5].map(i => parseInt(c.length === 4 ? c[Math.ceil(i / 2)].repeat(2) : c.slice(i, i + 2), 16));
+  const x = p(a), y = p(b);
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * Math.max(0, Math.min(1, t)))).join(',')})`;
+};
+
+/** A colour from a rule: a literal, a theme colour, a gradient over a value, cases, or a measure that returns one. */
+export function colorOf(c: Json, look: Lookup, palette: string[]): string | undefined {
+  const e = c?.solid?.color?.expr ?? c?.solid?.color ?? c?.expr ?? c;
+  if (!e) return undefined;
+  if (e.Literal) { const v = lit({ Literal: e.Literal }); return typeof v === 'string' ? hex(v, palette) : undefined; }
+  if (e.ThemeDataColor) {
+    const base = palette[e.ThemeDataColor.ColorId % palette.length], pc = Number(e.ThemeDataColor.Percent ?? 0);
+    return pc && /^#[0-9a-f]{6}$/i.test(base) ? mix(base, pc > 0 ? '#ffffff' : '#000000', Math.abs(pc)) : base;
+  }
+  if (e.FillRule) {
+    const got = look(e.FillRule.Input), r = e.FillRule.FillRule ?? {};
+    const g = r.linearGradient2 ?? r.linearGradient3;
+    if (!got || !g) return undefined;
+    const x = num(got.value);
+    const stop = (s: Json, d: number) => { const raw = s?.value ? literal(String(s.value.Literal?.Value ?? s.value.expr?.Literal?.Value ?? '')) : null; return { c: colorOf(s?.color, look, palette) ?? '#ffffff', v: typeof raw === 'number' ? raw : d }; };
+    if (x === null) return r.nullColoringStrategy?.strategy?.Literal?.Value === "'asZero'" ? undefined : undefined;
+    const lo = stop(g.min, got.min), hi = stop(g.max, got.max);
+    if (r.linearGradient3) {
+      const mid = stop(g.mid, (lo.v + hi.v) / 2);
+      return x <= mid.v ? mix(lo.c, mid.c, (x - lo.v) / (mid.v - lo.v || 1)) : mix(mid.c, hi.c, (x - mid.v) / (hi.v - mid.v || 1));
+    }
+    return mix(lo.c, hi.c, (x - lo.v) / (hi.v - lo.v || 1));
+  }
+  if (e.Conditional) {
+    for (const k of e.Conditional.Cases ?? []) if (holds(k.Condition, look)) return colorOf(k.Value, look, palette);
+    return e.Conditional.DefaultValue ? colorOf(e.Conditional.DefaultValue, look, palette) : undefined;
+  }
+  const got = (e.Measure || e.Aggregation) && look(e);
+  if (got && typeof got.value === 'string') return hex(got.value, palette) ?? (CSS_NAMES.has(got.value.toLowerCase()) ? got.value : undefined);
+  return undefined;
+}
+const CSS_NAMES = new Set(['red', 'green', 'blue', 'orange', 'yellow', 'black', 'white', 'gray', 'grey', 'purple', 'pink', 'brown', 'transparent']);
+
+/** A value from a rule: the icon of the first case that holds, say. */
+export function valueOf(e: Json, look: Lookup): Value | undefined {
+  if (!e) return undefined;
+  if (e.Literal) { const v = lit({ Literal: e.Literal }); return v instanceof Date ? null : v; }
+  if (e.Conditional) { for (const k of e.Conditional.Cases ?? []) if (holds(k.Condition, look)) return valueOf(k.Value, look); return e.Conditional.DefaultValue ? valueOf(e.Conditional.DefaultValue, look) : undefined; }
+  const got = look(e);
+  return got?.value;
+}
+
+function holds(c: Json, look: Lookup): boolean {
+  if (!c) return false;
+  if (c.And) return holds(c.And.Left, look) && holds(c.And.Right, look);
+  if (c.Or) return holds(c.Or.Left, look) || holds(c.Or.Right, look);
+  if (c.Not) return !holds(c.Not.Expression, look);
+  const k = c.Comparison;
+  if (!k) return false;
+  const side = (x: Json): Value | undefined => {
+    if (x?.Literal) { const v = lit({ Literal: x.Literal }); return v instanceof Date ? new DateTime(v.getTime() / 86400000 + 25569) : v; }
+    if (x?.RangePercent) {
+      // A percent of the way between the lowest and the highest value.
+      const g = look(k.Left), p = Number(x.RangePercent.Percent ?? 0);
+      return g ? g.min + (g.max - g.min) * p : undefined;
+    }
+    return look(x)?.value;
+  };
+  const a = side(k.Left), b = side(k.Right);
+  if (a === undefined || b === undefined || a === null || b === null) return false;
+  const d = compare(a, b);
+  return [d === 0, d > 0, d >= 0, d < 0, d <= 0][k.ComparisonKind] ?? false;
+}
+
+/** Icons by name, drawn as small symbols: the shape from the name, the colour from its level. */
+export function iconOf(name: Value | undefined): { ch: string; color: string } | undefined {
+  if (typeof name !== 'string' || !name) return undefined;
+  const n = name.replace(/^Shape/, '');
+  const level = /High|Up|Green|Full|Check/.test(n) ? 2 : /Medium|Mid|Right|Yellow|Half|Exclamation|ThreeQuarter/.test(n) ? 1 : /Low|Down|Red|Empty|Quarter|X$|Cross/.test(n) ? 0 : 1;
+  const color = /Gray|Grey/.test(n) ? '#999' : ['#d64550', '#e8b400', '#20a060'][level];
+  if (/SignalBar/.test(n)) { const bars = /Full/.test(n) ? 4 : /ThreeQuarter|ThreeBar/.test(n) ? 3 : /Half|TwoBar/.test(n) ? 2 : /Quarter|OneBar/.test(n) ? 1 : 0; return { ch: '▮'.repeat(bars) + '▯'.repeat(4 - bars), color: '#444' }; }
+  if (/Star/.test(n)) return { ch: /Empty/.test(n) ? '☆' : '★', color: '#e8b400' };
+  if (/Flag/.test(n)) return { ch: '⚑', color };
+  if (/Arrow|Triangle/.test(n)) return { ch: ['▼', '▶', '▲'][/Up|High/.test(n) ? 2 : /Down|Low/.test(n) ? 0 : 1], color };
+  if (/Symbol|Check|Exclamation|X$|Cross/.test(n)) return { ch: ['✖', '!', '✔'][level], color };
+  if (/Sign|Diamond/.test(n)) return { ch: ['◆', '▲', '●'][level], color };
+  return { ch: '●', color };
+}
+
+/** A key that names an input the same way inputsOf does. */
+export function keyOf(e: Json): string {
+  return e?.SelectRef ? `sel:${e.SelectRef.ExpressionName}` : JSON.stringify(fieldOf(e));
+}

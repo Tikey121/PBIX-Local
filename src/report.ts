@@ -5,6 +5,8 @@ export type FieldExpr =
   | { kind: 'measure'; table: string; name: string }
   | { kind: 'agg'; table: string; name: string; fn: number }
   | { kind: 'level'; table: string; hierarchy: string; level: string; column?: string }
+  /** A visual calculation: a formula over the visual's own rows, such as RUNNINGSUM([Sales]). */
+  | { kind: 'calc'; name: string; expression: string }
   | { kind: 'other' };
 export interface Projection { field: FieldExpr; ref: string; label: string; active?: boolean }
 export type Json = any;
@@ -17,6 +19,8 @@ export interface Visual {
   title?: string;
   /** The title is switched on (true) or off (false) in the file; unset means the default. */
   titleShown?: boolean;
+  /** A title worked out by a measure, as "Sales in 2024". */
+  titleExpr?: FieldExpr;
   roles: Record<string, Projection[]>;
   sort: { field: FieldExpr; desc: boolean }[];
   filters: Filter[];
@@ -58,6 +62,7 @@ export function fieldOf(e: Json, from: Record<string, string> = {}): FieldExpr {
     const c = e.Aggregation.Expression?.Column;
     if (c) return { kind: 'agg', table: entity(c.Expression), name: c.Property, fn: e.Aggregation.Function };
   }
+  if (e?.NativeVisualCalculation) return { kind: 'calc', name: e.NativeVisualCalculation.Name ?? '', expression: e.NativeVisualCalculation.Expression ?? '' };
   if (e?.HierarchyLevel) {
     const h = e.HierarchyLevel.Expression?.Hierarchy, v = h?.Expression?.PropertyVariationSource;
     return v ? { kind: 'level', table: entity(v.Expression), column: v.Property, hierarchy: h.Hierarchy, level: e.HierarchyLevel.Level }
@@ -108,10 +113,12 @@ function labelOf(f: FieldExpr, ref: string): string {
     case 'column': case 'measure': return f.name;
     case 'agg': return f.fn === 0 ? f.name : `${['Sum', 'Average', 'Count', 'Min', 'Max', 'Count', 'Median', 'Standard deviation', 'Variance'][f.fn] ?? ''} of ${f.name}`;
     case 'level': return f.level;
+    case 'calc': return f.name || ref;
     default: return ref;
   }
 }
 const shownOf = (c: Json): boolean | undefined => { const v = lit(c?.title?.[0]?.properties?.show); return typeof v === 'boolean' ? v : undefined; };
+const titleExprOf = (c: Json): FieldExpr | undefined => { const e = c?.title?.[0]?.properties?.text?.expr; if (!e?.Measure && !e?.Aggregation) return undefined; const f = fieldOf(e); return f.kind === 'other' ? undefined : f; };
 const titleOf = (c: Json): string | undefined => {
   const t = c?.title?.[0]?.properties;
   if (!t) return undefined;
@@ -169,7 +176,7 @@ function fromLayout(j: Json): Report | undefined {
             id: c.name ?? String(v.id ?? ''), type: sv?.visualType ?? (c.singleVisualGroup ? 'group' : 'unknown'),
             x: p.x ?? v.x ?? 0, y: p.y ?? v.y ?? 0, w: p.width ?? v.width ?? 0, h: p.height ?? v.height ?? 0, z: p.z ?? v.z ?? 0,
             hidden: sv?.display?.mode === 'hidden' || c.singleVisualGroup?.display?.mode === 'hidden', group: c.parentGroupName,
-            title: titleOf(sv?.vcObjects), titleShown: shownOf(sv?.vcObjects), roles,
+            title: titleOf(sv?.vcObjects), titleExpr: titleExprOf(sv?.vcObjects), titleShown: shownOf(sv?.vcObjects), roles,
             sort: (q?.OrderBy ?? []).map((o: Json) => ({ field: fieldOf(o.Expression, from), desc: o.Direction === 2 })),
             filters: filtersOf(v.filters), objects: sv?.objects ?? {}, container: sv?.vcObjects ?? {}, expansion: sv?.expansionStates,
             link: linkOf(sv?.vcObjects), tooltipPage: tooltipOf(sv?.vcObjects),
@@ -254,7 +261,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
         visuals.push({
           id: v.name ?? k, type: sv?.visualType ?? (v.visualGroup ? 'group' : 'unknown'),
           x: pos.x ?? 0, y: pos.y ?? 0, w: pos.width ?? 0, h: pos.height ?? 0, z: pos.z ?? 0,
-          hidden: !!v.isHidden, group: v.parentGroupName, title: titleOf(sv?.visualContainerObjects), titleShown: shownOf(sv?.visualContainerObjects), roles,
+          hidden: !!v.isHidden, group: v.parentGroupName, title: titleOf(sv?.visualContainerObjects), titleExpr: titleExprOf(sv?.visualContainerObjects), titleShown: shownOf(sv?.visualContainerObjects), roles,
           sort: (sv?.query?.sortDefinition?.sort ?? []).map((s: Json) => ({ field: fieldOf(s.field), desc: s.direction === 'Descending' })),
           filters: filtersOf(v.filterConfig?.filters), objects: sv?.objects ?? {}, container: sv?.visualContainerObjects ?? {}, expansion: sv?.expansionStates,
           link: linkOf(sv?.visualContainerObjects), tooltipPage: tooltipOf(sv?.visualContainerObjects),

@@ -1,4 +1,5 @@
 // From report fields and filters to engine queries.
+import { visualCalcs } from './calcs.js';
 import { Ctx, DateTime, DaxError, Engine, compare, type Value } from 'daxlang';
 import { fieldOf, literal, type FieldExpr, type Filter, type Json, type Visual } from './report.js';
 import type { PbixColumn, PbixModel } from './model.js';
@@ -67,6 +68,18 @@ export class Binding {
     if (f.kind === 'measure') return b(f.name);
     if (f.kind === 'agg') return AGG[f.fn] ? `${AGG[f.fn]}(${q(f.table)}${b(f.name)})` : undefined;
     return undefined;
+  }
+  /** The measure behind a formula when its format is worked out by a formula, here or in a calculation group. */
+  dynamicFormat(expression: string): string | undefined {
+    const name = /^\[((?:[^\]]|\]\])+)\]$/.exec(expression)?.[1]?.replace(/]]/g, ']');
+    const m = name && this.model.measures.find(x => x.name === name);
+    if (!m) return undefined;
+    return m.formatExpression || this.model.calcGroups?.some(g => g.items.some(i => i.formatExpression)) ? m.name : undefined;
+  }
+  /** A formula for a rule's input; a plain column gives its one value on the row. */
+  ruleExpression(f: FieldExpr): string | undefined {
+    if (f.kind === 'column') return this.col({ table: f.table, column: f.name }) ? `SELECTEDVALUE(${q(f.table)}${b(f.name)})` : undefined;
+    return this.expressionOf(f);
   }
   formatOf(f: FieldExpr): string | undefined {
     if (f.kind === 'measure') return this.model.measures.find(m => m.name === f.name)?.format;
@@ -190,7 +203,7 @@ export class Binding {
   }
 
   /** Data of a visual: the columns in `by`, then every measure in `roles`. */
-  data(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: { levels?: number; max?: number } = {}): Data & { missed: number } {
+  data(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: { levels?: number; max?: number; extra?: { key: string; expression: string }[] } = {}): Data & { missed: number; extra: Record<string, number> } {
     const groups: Data['groups'] = [], measures: Data['measures'] = [], exprs: { name: string; expression: string }[] = [];
     for (const r of by) {
       let list = (v.roles[r] ?? []).filter(p => this.columnOf(p.field));
@@ -202,11 +215,23 @@ export class Binding {
       const expression = this.expressionOf(p.field);
       if (expression) { measures.push({ label: p.label, role: r, format: this.formatOf(p.field) }); exprs.push({ name: p.label, expression }); }
     }
+    // Visual calculations come after the measures, worked out over the rows below.
+    const calcs: { label: string; expression: string }[] = [];
+    for (const r of roles) for (const p of v.roles[r] ?? []) if (p.field.kind === 'calc') calcs.push({ label: p.label, expression: p.field.expression });
     let missed = 0;
     const extra = after.map(f => ({ f, expression: this.expressionOf(f.field) })).filter(x => x.expression);
-    const res = this.engine.query(groups.map(g => g.ref), [...exprs, ...extra.map(x => ({ name: 'f', expression: x.expression! }))], ctx, { max: opts.max, ms: VISUAL_MS });
+    // Measures whose format is worked out row by row also bring their format along.
+    const more: { key: string; expression: string; formatOf?: string }[] = [...(opts.extra ?? [])];
+    measures.forEach((m, i) => { const name = this.dynamicFormat(exprs[i]!.expression); if (name) more.push({ key: `fmt:${i}`, expression: exprs[i]!.expression, formatOf: name }); });
+    const res = this.engine.query(groups.map(g => g.ref), [...exprs, ...extra.map(x => ({ name: 'f', expression: x.expression! })), ...more.map(x => ({ name: x.key, expression: x.expression, formatOf: x.formatOf, aside: true }))], ctx, { max: opts.max, ms: VISUAL_MS, keepEmpty: more.length > 0 && !exprs.length });
     measures.forEach((m, i) => { m.error = res.errors[i]; });
     let rows = res.rows;
+    if (calcs.length) {
+      const nm = measures.length, done = visualCalcs(groups.map(g => g.label), measures.map(m => m.label), rows, calcs);
+      rows = rows.map((r, i) => [...r.slice(0, groups.length + nm), ...done.values[i]!, ...r.slice(groups.length + nm)]);
+      calcs.forEach((c, k) => measures.push({ label: c.label, role: 'Values', error: done.errors[k] }));
+      res.errors.splice(nm, 0, ...done.errors);
+    }
     const w = groups.length + measures.length;
     extra.forEach((x, i) => {
       try {
@@ -215,7 +240,11 @@ export class Binding {
         rows = rows.filter(r => tests.every(t => t(r[w + i])));
       } catch { missed++; }
     });
-    return { groups, measures, rows: rows.map(r => r.slice(0, w)), truncated: res.truncated, missed };
+    // Values for formatting rules stay at the end of each row, so sorting keeps them in step; an error leaves them blank.
+    const at: Record<string, number> = {};
+    more.forEach((x, i) => { at[x.key] = w + i; });
+    const bad = more.map((_, i) => !!res.errors[measures.length + extra.length + i]);
+    return { groups, measures, rows: rows.map(r => more.length ? [...r.slice(0, w), ...more.map((_, i) => bad[i] ? null : r[w + extra.length + i])] : r.slice(0, w)), truncated: res.truncated, missed, extra: at };
   }
 }
 
