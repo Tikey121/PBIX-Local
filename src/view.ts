@@ -224,7 +224,9 @@ class View {
     const pick = (i: number, carry?: Picks) => {
       if (i !== this.page) this.history.push(this.page);
       this.page = i;
-      tabsOf().forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
+      // As in Power BI, hidden pages get no tab: the report's own buttons lead there.
+      tabsOf().forEach((b, k) => { b.setAttribute('aria-current', String(k === i)); b.hidden = pages[k].kind === 'tooltip' || pages[k].hidden; });
+      list.style.display = tabsOf().filter(b => !b.hidden).length < 2 ? 'none' : '';
       fit();
       if (carry) { this.pageSeen = pages[i].name; this.picks = carry; }
       this.drawPage(pages[i], stage);
@@ -232,7 +234,7 @@ class View {
     this.goTo = pick;
     this.redrawPage = () => this.drawPage(pages[this.page], stage);
     // Tooltip pages are shown on hover only.
-    pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', hidden: p.kind === 'tooltip', onclick: () => { this.mark = undefined; pick(i); } }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
+    pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', hidden: p.kind === 'tooltip', onclick: () => { this.mark = undefined; pick(i); } }, p.title)));
     // Tabs that do not fit go behind a "…" button, one per line.
     const tabsOf = () => [...list.querySelectorAll<HTMLElement>('button.pv-page:not(.pv-more)')];
     const more = h('button', { type: 'button', class: 'pv-page pv-more', hidden: true, title: this.s.morePages, 'aria-label': this.s.morePages, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => this.pageMenu(more, tabsOf().filter(b => b.classList.contains('pv-spill')).map(b => ({ b, i: tabsOf().indexOf(b) })), i => { this.mark = undefined; pick(i); }) }, '…');

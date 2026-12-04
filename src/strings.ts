@@ -1,7 +1,7 @@
 export const EN = {
   pages: 'Report', data: 'Data', model: 'Formulas', queries: 'Queries',
   opening: 'Opening…', cannotOpen: 'This file could not be opened.', noModel: 'This report keeps its data on a server, so there are no tables in this file.',
-  noReport: 'This file has no report pages.', hiddenPage: 'hidden', morePages: 'More pages', focus: 'Show this visual large', backToReport: 'Back to the report', noRows: 'No data',
+  noReport: 'This file has no report pages.', morePages: 'More pages', focus: 'Show this visual large', backToReport: 'Back to the report', noRows: 'No data',
   filtersMissed: 'Some filters of this page could not be applied, so some numbers may cover more than the report shows.', notShown: 'not drawn here.', asTable: 'Shown as a table.',
   formulaFailed: 'Not worked out: {why}', cut: 'Only the first rows are shown.', custom: 'Custom visual', clear: 'Clear', all: 'All',
   rows: '{n} rows', columns: '{n} columns', exportCsv: 'Export as CSV', hiddenTables: 'Hidden tables', measures: 'Measures', calcColumns: 'Calculated columns', calcTables: 'Calculated tables',
@@ -14,7 +14,7 @@ export type Strings = typeof EN;
 export const FR: Strings = {
   pages: 'Rapport', data: 'Données', model: 'Formules', queries: 'Requêtes',
   opening: 'Ouverture…', cannotOpen: 'Ce fichier n’a pas pu être ouvert.', noModel: 'Ce rapport garde ses données sur un serveur : ce fichier ne contient pas de tables.',
-  noReport: 'Ce fichier n’a pas de pages de rapport.', hiddenPage: 'masquée', morePages: 'Autres pages', focus: 'Afficher ce visuel en grand', backToReport: 'Retour au rapport', noRows: 'Aucune donnée',
+  noReport: 'Ce fichier n’a pas de pages de rapport.', morePages: 'Autres pages', focus: 'Afficher ce visuel en grand', backToReport: 'Retour au rapport', noRows: 'Aucune donnée',
   filtersMissed: 'Certains filtres de cette page n’ont pas pu être appliqués : des chiffres peuvent couvrir plus que ce que le rapport montre.', notShown: 'non dessiné ici.', asTable: 'Affiché en tableau.',
   formulaFailed: 'Non calculé : {why}', cut: 'Seules les premières lignes sont affichées.', custom: 'Visuel personnalisé', clear: 'Effacer', all: 'Tout',
   rows: '{n} lignes', columns: '{n} colonnes', exportCsv: 'Exporter en CSV', hiddenTables: 'Tables masquées', measures: 'Mesures', calcColumns: 'Colonnes calculées', calcTables: 'Tables calculées',
