@@ -26,8 +26,10 @@ export interface PbixViewOptions {
   allowOnline?: (what: 'link' | 'images' | 'places', hosts: string[]) => Promise<boolean>;
   /** Makes the worker that reads the file (pbixview/worker), so the page stays responsive. */
   worker?: () => Worker;
+  /** Shows a full screen button that calls this; the host then reports the state with setReadingMode. */
+  onFullscreen?: () => void;
 }
-export interface PbixViewHandle { destroy(): void }
+export interface PbixViewHandle { destroy(): void; setReadingMode(on: boolean): void }
 
 type Attr = Record<string, string | number | boolean | ((e: any) => void) | undefined>;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, a: Attr = {}, ...kids: (Node | string | null | undefined)[]): HTMLElementTagNameMap[K] {
@@ -52,12 +54,42 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
   container.append(root);
   root.append(h('p', { class: 'pv-msg', role: 'status' }, s.opening));
   const view = new View(root, s, options);
+  // Touch has no hover: a tap shows what a mouse would read in the chart's tooltip.
+  const bubble = h('div', { class: 'pv-touchtip', role: 'status', hidden: true });
+  container.append(bubble);
+  let hide = 0;
+  root.addEventListener('pointerup', e => {
+    if (e.pointerType !== 'touch') return;
+    let text = '';
+    for (let n = e.target as Element | null; n && n !== root && !text; n = n.parentElement) {
+      const t = [...n.children].find(c => c.tagName.toLowerCase() === 'title');
+      if (t) text = t.textContent ?? '';
+    }
+    clearTimeout(hide);
+    bubble.hidden = !text;
+    if (!text) return;
+    bubble.textContent = text;
+    const r = bubble.getBoundingClientRect();
+    bubble.style.left = `${Math.max(4, Math.min(innerWidth - r.width - 4, e.clientX - r.width / 2))}px`;
+    bubble.style.top = `${e.clientY - r.height - 16 < 4 ? e.clientY + 24 : e.clientY - r.height - 16}px`;
+    hide = window.setTimeout(() => { bubble.hidden = true; }, 4000);
+  });
+  root.addEventListener('scroll', () => { bubble.hidden = true; }, true);
   let gone = false;
   // Let the message show before the work starts.
   const timer = setTimeout(() => {
     openFile(input.bytes, options.worker).then(r => { if (gone) r.worker?.terminate(); else view.open(r.file, r.worker); }).catch(e => { if (!gone) root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, `${s.cannotOpen} ${(e as Error).message}`)); });
   }, 30);
-  return { destroy() { gone = true; clearTimeout(timer); view.destroy(); root.remove(); } };
+  return {
+    setReadingMode(on: boolean) {
+      const b = view.fullBtn;
+      if (!b) return;
+      b.setAttribute('aria-pressed', String(on));
+      b.innerHTML = (on ? b.dataset.exit : b.dataset.enter) ?? '';
+      b.title = on ? s.exitFullscreen : s.fullscreen;
+      b.setAttribute('aria-label', b.title);
+    },
+    destroy() { gone = true; clearTimeout(timer); clearTimeout(hide); view.destroy(); root.remove(); bubble.remove(); } };
 }
 
 interface CellRules { by: Map<string, Json>; extra: { key: string; expression: string }[] }
@@ -82,6 +114,16 @@ class View {
   private running = false;
   private alive = true;
   private observer?: ResizeObserver;
+  private menu?: () => void;
+  private unfocus?: () => void;
+  fullBtn?: HTMLButtonElement;
+  /** The report page area while it is shown, and its zoom (1 = fit). */
+  private stage?: HTMLElement;
+  private zoom = 1;
+  private relayout = 0;
+  private zoomBox = h('span', { class: 'pv-zoombox' });
+  private zoomSlider = h('input', { type: 'range', class: 'pv-zoom', min: 30, max: 300, step: 5, value: 100 }) as HTMLInputElement;
+  private zoomLabel = h('span', { class: 'pv-zoomlabel' }, '100%');
   private pageSeen = '';
   private history: number[] = [];
   /** Which visual each pick came from: charts are highlighted by picks made in other charts. */
@@ -115,13 +157,18 @@ class View {
       this.stop();
       [...bar.children].forEach((b, k) => { b.setAttribute('aria-selected', String(k === i)); (b as HTMLElement).tabIndex = k === i ? 0 : -1; });
       this.body.replaceChildren();
+      // Zoom is for the report pages; the other tabs are lists and text.
+      this.stage = undefined;
       tabs[i][1]();
+      this.zoomBox.hidden = !this.stage;
+      // Nothing left to show (no report, no full screen): no bar.
+      (this.zoomBox.parentElement as HTMLElement).hidden = !this.stage && !this.fullBtn;
     };
     tabs.forEach(([label], i) => bar.append(h('button', { type: 'button', role: 'tab', class: 'pv-tab', onclick: () => go(i), onkeydown: (e: KeyboardEvent) => {
       const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
       if (d) { const k = (i + d + tabs.length) % tabs.length; go(k); (bar.children[k] as HTMLElement).focus(); }
     } }, label)));
-    this.root.replaceChildren(bar, this.body);
+    this.root.replaceChildren(bar, this.body, this.bottomBar());
     go(0);
   }
 
@@ -154,7 +201,7 @@ class View {
     }
   }
 
-  private stop() { this.queue = []; this.observer?.disconnect(); this.observer = undefined; }
+  private stop() { this.queue = []; this.menu?.(); this.unfocus?.(); this.observer?.disconnect(); this.observer = undefined; }
   private later(f: () => void) {
     this.queue.push(f);
     if (this.running) return;
@@ -170,12 +217,15 @@ class View {
 
   private showPages() {
     const pages = this.file.report!.pages, list = h('div', { class: 'pv-pages' }), stage = h('div', { class: 'pv-stage' });
+    this.stage = stage;
+    this.pinchOn(stage);
     if (this.page >= pages.length) this.page = 0;
     if (pages[this.page].hidden) this.page = Math.max(0, pages.findIndex(p => !p.hidden));
     const pick = (i: number, carry?: Picks) => {
       if (i !== this.page) this.history.push(this.page);
       this.page = i;
-      [...list.querySelectorAll('button.pv-page')].forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
+      tabsOf().forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
+      fit();
       if (carry) { this.pageSeen = pages[i].name; this.picks = carry; }
       this.drawPage(pages[i], stage);
     };
@@ -183,15 +233,87 @@ class View {
     this.redrawPage = () => this.drawPage(pages[this.page], stage);
     // Tooltip pages are shown on hover only.
     pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', hidden: p.kind === 'tooltip', onclick: () => { this.mark = undefined; pick(i); } }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
-    const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? this.s.fromReport : this.file.modelError ?? this.s.noModel;
+    // Tabs that do not fit go behind a "…" button, one per line.
+    const tabsOf = () => [...list.querySelectorAll<HTMLElement>('button.pv-page:not(.pv-more)')];
+    const more = h('button', { type: 'button', class: 'pv-page pv-more', hidden: true, title: this.s.morePages, 'aria-label': this.s.morePages, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => this.pageMenu(more, tabsOf().filter(b => b.classList.contains('pv-spill')).map(b => ({ b, i: tabsOf().indexOf(b) })), i => { this.mark = undefined; pick(i); }) }, '…');
+    list.append(more);
+    const fit = () => {
+      const tabs = tabsOf().filter(b => !b.hidden);
+      tabs.forEach(b => b.classList.remove('pv-spill'));
+      more.hidden = true;
+      if (!list.clientWidth || list.scrollWidth <= list.clientWidth + 1) return;
+      more.hidden = false;
+      const cur = tabsOf()[this.page], cs = getComputedStyle(list);
+      let room = list.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - more.offsetWidth - 4 - (cur && !cur.hidden ? cur.offsetWidth + 2 : 0);
+      let full = false;
+      for (const b of tabs) {
+        if (b === cur) continue;
+        if (!full && b.offsetWidth + 2 <= room) room -= b.offsetWidth + 2; else { full = true; b.classList.add('pv-spill'); }
+      }
+      more.setAttribute('aria-current', 'false');
+    };
+    // Only what the reader needs to know: no data, or no model to read.
+    const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? '' : this.file.modelError ?? this.s.noModel;
     // Power BI refuses a model with two equal paths between tables; say which one is taken.
     const ties = this.binding?.engine.ambiguous() ?? [];
     const tieNotes = ties.slice(0, 3).map(([x, y]) => h('p', { class: 'pv-note pv-warn' }, fill(this.s.equalPaths, { a: x, b: y })));
-    this.body.append(list, h('p', { class: 'pv-note' }, note), ...tieNotes, ...this.roleBar(() => pick(this.page)), stage);
+    this.body.append(list, ...(note ? [h('p', { class: 'pv-note' }, note)] : []), ...tieNotes, ...this.roleBar(() => pick(this.page)), stage);
     pick(this.page);
     let width = stage.clientWidth;
-    this.observer = new ResizeObserver(() => { if (Math.abs(stage.clientWidth - width) > 4) { width = stage.clientWidth; this.drawPage(pages[this.page], stage); } });
+    this.observer = new ResizeObserver(() => { fit(); if (Math.abs(stage.clientWidth - width) > 4) { width = stage.clientWidth; this.drawPage(pages[this.page], stage); } });
     this.observer.observe(stage);
+    this.observer.observe(list);
+  }
+
+  /** One visual over the whole report area, as Power BI's focus mode. */
+  private focusOn(v: Visual, p: Page, title: string | undefined) {
+    this.unfocus?.();
+    const inner = h('div', { class: 'pv-inner' });
+    const back = h('button', { type: 'button', class: 'pv-btn', onclick: () => close() }, `← ${this.s.backToReport}`);
+    const layer = h('div', { class: 'pv-focus', role: 'dialog', 'aria-label': title?.trim() || this.s.focus }, h('div', { class: 'pv-focushead' }, back, title?.trim() ? h('span', { class: 'pv-title' }, title) : ''), inner);
+    let width = 0;
+    const draw = () => {
+      if (!layer.isConnected) return;
+      width = inner.clientWidth;
+      inner.replaceChildren();
+      this.offload(inner, () => this.drawVisual(v, p, inner, Math.max(20, inner.clientWidth - 12), Math.max(20, inner.clientHeight - 10), draw));
+    };
+    const seen = new ResizeObserver(() => { if (Math.abs(inner.clientWidth - width) > 4) draw(); });
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    const close = () => {
+      seen.disconnect(); layer.remove(); document.removeEventListener('keydown', key); this.unfocus = undefined;
+      // Choices made while focused show on the page too.
+      this.redrawPage?.();
+      requestAnimationFrame(() => this.stage?.querySelector<HTMLElement>(`[data-vid="${CSS.escape(v.id)}"] .pv-focusbtn`)?.focus());
+    };
+    this.body.append(layer);
+    document.addEventListener('keydown', key);
+    seen.observe(inner);
+    this.unfocus = close;
+    back.focus();
+  }
+
+  /** The pages that did not fit, as a list under the "…" button. */
+  private pageMenu(at: HTMLElement, items: { b: HTMLElement; i: number }[], go: (i: number) => void) {
+    this.menu?.();
+    if (!items.length) return;
+    const r = at.getBoundingClientRect(), menu = h('div', { class: 'pv-menu', role: 'menu' });
+    menu.style.top = `${r.bottom + 2}px`;
+    menu.style.right = `${Math.max(4, document.documentElement.clientWidth - r.right)}px`;
+    const close = () => { menu.remove(); at.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); window.removeEventListener('resize', close); this.menu = undefined; };
+    const away = (e: Event) => { if (!menu.contains(e.target as Node) && e.target !== at) close(); };
+    for (const { b, i } of items) menu.append(h('button', { type: 'button', role: 'menuitem', class: 'pv-menuitem', 'aria-current': String(i === this.page), onclick: () => { close(); go(i); } }, b.textContent ?? ''));
+    menu.addEventListener('keydown', e => {
+      const list = [...menu.children] as HTMLElement[], k = list.indexOf(document.activeElement as HTMLElement);
+      if (e.key === 'Escape') { e.preventDefault(); close(); at.focus(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); list[(k + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus(); }
+    });
+    this.root.append(menu);
+    at.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', away, true);
+    window.addEventListener('resize', close);
+    this.menu = close;
+    (menu.querySelector('[aria-current=true]') as HTMLElement ?? menu.firstElementChild as HTMLElement)?.focus();
   }
 
   /** "View as": the report as one of the model's roles sees it. */
@@ -232,15 +354,88 @@ class View {
     return !!ref && this.picks.has(pickKey(ref));
   }
 
+  /** The bar under every tab, as in Omnitext's other editors: zoom, then full screen. */
+  private bottomBar(): HTMLElement {
+    const icon = (d: string) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    this.zoomSlider.title = this.s.zoom;
+    this.zoomSlider.setAttribute('aria-label', this.s.zoom);
+    this.zoomSlider.addEventListener('input', () => this.setZoom(Number(this.zoomSlider.value) / 100));
+    this.zoomBox.append(this.zoomSlider, this.zoomLabel);
+    const bar = h('div', { class: 'pv-bottombar' }, h('span', { class: 'pv-grow' }), this.zoomBox);
+    if (this.o.onFullscreen) {
+      const b = h('button', { type: 'button', class: 'pv-bbtn', 'aria-pressed': 'false', title: this.s.fullscreen, 'aria-label': this.s.fullscreen, onclick: () => this.o.onFullscreen!() });
+      b.innerHTML = icon('<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>');
+      b.dataset.exit = icon('<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/>');
+      b.dataset.enter = b.innerHTML;
+      bar.append(this.fullBtn = b);
+    }
+    return bar;
+  }
+
+  /** Zooms the page drawn, about a point (the middle of the area by default), without drawing it again. */
+  private setZoom(z: number, at?: { x: number; y: number }) {
+    const next = Math.max(0.3, Math.min(3, Math.round(z * 100) / 100)), stage = this.stage;
+    this.zoomSlider.value = String(Math.round(next * 100));
+    this.zoomLabel.textContent = `${Math.round(next * 100)}%`;
+    if (next === this.zoom || !stage) { this.zoom = next; return; }
+    const r = stage.getBoundingClientRect(), px = at ? at.x - r.left : r.width / 2, py = at ? at.y - r.top : r.height / 2;
+    const lx = (stage.scrollLeft + px) / this.zoom, ly = (stage.scrollTop + py) / this.zoom;
+    const old = this.zoom;
+    this.zoom = next;
+    const c = stage.querySelector<HTMLElement>(':scope > .pv-canvas');
+    if (c) c.style.zoom = next === 1 ? '' : String(next);
+    // Below 100 % the layout width changes: lay the page out again once the zoom settles.
+    if (old < 1 || next < 1) { clearTimeout(this.relayout); this.relayout = window.setTimeout(() => this.redrawPage?.(), 300); }
+    stage.scrollLeft = Math.max(0, lx * next - px);
+    stage.scrollTop = Math.max(0, ly * next - py);
+  }
+
+  /** Two fingers zoom the page about the point between them. */
+  private pinchOn(stage: HTMLElement) {
+    // While the fingers move only a transform changes (cheap); the zoom is applied when they lift.
+    let start: { d: number; z: number; c: HTMLElement | null; ox: number; oy: number } | undefined, want = 0, at = { x: 0, y: 0 };
+    const dist = (e: TouchEvent) => Math.hypot(e.touches[0]!.clientX - e.touches[1]!.clientX, e.touches[0]!.clientY - e.touches[1]!.clientY) || 1;
+    const mid = (e: TouchEvent) => ({ x: (e.touches[0]!.clientX + e.touches[1]!.clientX) / 2, y: (e.touches[0]!.clientY + e.touches[1]!.clientY) / 2 });
+    stage.addEventListener('touchstart', e => {
+      if (e.touches.length !== 2) return;
+      const c = stage.querySelector<HTMLElement>(':scope > .pv-canvas'), m = mid(e);
+      // The pinch point in the canvas's own (unzoomed) pixels, as transform-origin wants.
+      const r = c?.getBoundingClientRect();
+      start = { d: dist(e), z: this.zoom, c, ox: r ? (m.x - r.left) / this.zoom : 0, oy: r ? (m.y - r.top) / this.zoom : 0 };
+      want = this.zoom; at = m;
+      if (c) { c.style.transformOrigin = `${start.ox}px ${start.oy}px`; c.style.willChange = 'transform'; }
+    }, { passive: true });
+    stage.addEventListener('touchmove', e => {
+      if (!start || e.touches.length !== 2) return;
+      e.preventDefault();
+      want = Math.max(0.3, Math.min(3, start.z * dist(e) / start.d)); at = mid(e);
+      if (start.c) start.c.style.transform = `scale(${want / start.z})`;
+      this.zoomLabel.textContent = `${Math.round(want * 100)}%`;
+    }, { passive: false });
+    const end = (e: TouchEvent) => {
+      if (e.touches.length >= 2 || !start) return;
+      const s0 = start;
+      start = undefined;
+      if (s0.c) { s0.c.style.transform = ''; s0.c.style.transformOrigin = ''; s0.c.style.willChange = ''; }
+      if (want !== s0.z) this.setZoom(want, at);
+    };
+    stage.addEventListener('touchend', end, { passive: true });
+    stage.addEventListener('touchcancel', end, { passive: true });
+  }
+
   private drawPage(p: Page, stage: HTMLElement) {
     this.queue = [];
     this.remote?.cancel();
     for (const f of this.frames.splice(0)) f();
     if (this.pageSeen !== p.name) { this.pageSeen = p.name; this.picks = new Map(); }
-    const width = stage.clientWidth || 800, narrow = width < 620, scale = narrow ? 1 : Math.min(1.4, width / p.w);
+    // Zoomed out, the page is laid out for the room that frees (a phone then shows the real layout).
+    const width = (stage.clientWidth ? stage.clientWidth - 16 : 800) / Math.min(1, this.zoom), narrow = width < 620, scale = narrow ? 1 : Math.min(1.4, width / p.w);
     const canvas = h('div', { class: narrow ? 'pv-canvas pv-narrow' : 'pv-canvas' });
-    if (!narrow) { canvas.style.width = `${p.w * scale}px`; canvas.style.height = `${p.h * scale}px`; }
+    // A set width, so zooming scales the page like a picture instead of reflowing it.
+    canvas.style.width = `${narrow ? width : p.w * scale}px`;
+    if (!narrow) canvas.style.height = `${p.h * scale}px`;
     if (p.background) canvas.style.background = p.background;
+    if (this.zoom !== 1) canvas.style.zoom = String(this.zoom);
     const groups = new Map(p.visuals.filter(v => v.type === 'group').map(v => [v.id, v]));
     const at = (v: Visual): { x: number; y: number; hidden: boolean; z: number } => {
       const shown = this.mark?.display.get(p.name), off = (k: Visual) => (shown?.has(k.id) ? !shown.get(k.id) : k.hidden);
@@ -250,6 +445,14 @@ class View {
     };
     let list = p.visuals.filter(v => v.type !== 'group').map(v => ({ v, ...at(v) })).filter(k => !k.hidden);
     list.sort((a, b) => (narrow ? Math.round(a.y / 60) - Math.round(b.y / 60) || a.x - b.x : a.z - b.z));
+    // Shapes are dropped on a phone; text that sat on one keeps its colour behind it.
+    const shapes = narrow ? list.filter(k => /^(shape|basicShape)$/.test(k.v.type)) : [];
+    const under = (k: { v: Visual; x: number; y: number; z: number }) => {
+      const cx = k.x + k.v.w / 2, cy = k.y + k.v.h / 2;
+      const s0 = shapes.filter(o => o.z < k.z && cx >= o.x && cx <= o.x + o.v.w && cy >= o.y && cy <= o.y + o.v.h).sort((a, b) => b.z - a.z)[0];
+      const f = s0?.v.objects?.fill?.find((x: Json) => x.properties?.show);
+      return s0 && !(f && lit(f.properties.show) === false) ? hex(s0.v.objects?.fill) : undefined;
+    };
     if (narrow) list = list.filter(k => !/^(shape|basicShape|image)$/.test(k.v.type));
     const top = h('div', { class: 'pv-reset' });
     this.missedNote = h('p', { class: 'pv-note pv-missed', role: 'status', hidden: true }, this.s.filtersMissed);
@@ -261,20 +464,29 @@ class View {
       const carry = this.carry(d);
       if (carry) top.append(h('button', { type: 'button', class: 'pv-btn pv-drill', onclick: () => this.goTo(i, carry) }, fill(this.s.drillTo, { page: d.title })));
     }
-    for (const { v, x, y } of list) {
+    for (const k of list) {
+      const { v, x, y } = k;
       const plain = /^(shape|basicShape|image|textbox|actionButton|pageNavigator|bookmarkNavigator)$/.test(v.type);
-      const box = h('div', { class: plain ? 'pv-v pv-plain' : 'pv-v' });
+      // On a phone a table is as tall as its rows, up to a limit.
+      const box = h('div', { class: plain ? 'pv-v pv-plain' : narrow && /^(table|tableEx|pivotTable|multiRowCard)$/.test(v.type) ? 'pv-v pv-fit' : 'pv-v' });
       let w = v.w * scale, ht = v.h * scale;
-      if (narrow) { w = width - 2; ht = Math.max(/card|kpi/i.test(v.type) ? 80 : /slicer/i.test(v.type) ? 160 : 240, Math.min(360, (v.h / Math.max(1, v.w)) * w)); if (plain) ht = 0; } else box.style.cssText = `left:${x * scale}px;top:${y * scale}px;`;
+      if (narrow) { w = width - 18; ht = Math.max(/card|kpi/i.test(v.type) ? 80 : /slicer/i.test(v.type) ? 160 : 240, Math.min(360, (v.h / Math.max(1, v.w)) * w)); if (plain) ht = 0; } else box.style.cssText = `left:${x * scale}px;top:${y * scale}px;`;
       box.style.width = `${w}px`;
       if (ht) box.style.height = `${ht}px`;
       const bg = lit(v.container?.background?.[0]?.properties?.color?.solid?.color), on = lit(v.container?.background?.[0]?.properties?.show);
       if (!plain && (p.background || on === false)) box.classList.add('pv-flat');
       if (typeof bg === 'string' && on !== false && /^#[0-9a-f]{6}$/i.test(bg)) { box.style.background = bg; box.style.color = dark(bg) ? '#fff' : '#222'; }
+      else if (narrow && plain && v.type !== 'image') { const c = under(k); if (c) { box.style.background = c; box.style.padding = '4px 8px'; box.style.borderRadius = '3px'; } }
+      box.dataset.vid = v.id;
       canvas.append(box);
       let bh = ht;
       const title = v.titleShown === false ? undefined : v.titleExpr ? ' ' : v.title ?? (TITLED.test(v.type) ? autoTitle(v) : undefined);
       if (title && !plain) { box.append(h('div', { class: 'pv-title' }, title)); bh -= 24; }
+      if (!plain && !/card|kpi|slicer/i.test(v.type)) {
+        const f = h('button', { type: 'button', class: 'pv-focusbtn', title: this.s.focus, 'aria-label': this.s.focus, onclick: (e: Event) => { e.stopPropagation(); this.focusOn(v, p, title); } });
+        f.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>';
+        box.append(f);
+      }
       const inner = h('div', { class: 'pv-inner' });
       box.append(inner);
       if (v.link) {
@@ -406,9 +618,22 @@ class View {
   private drawPlain(v: Visual, box: HTMLElement, scale: number, page: Page) {
     if (v.type === 'pageNavigator' || v.type === 'bookmarkNavigator') {
       const row = h('div', { class: 'pv-navrow' }), pages = this.file.report!.pages;
+      const lay = v.objects?.layout?.[0]?.properties ?? {}, orient = String(lit(lay.orientation) ?? ''), tabs = /tab/i.test(String(lit(v.objects?.shape?.[0]?.properties?.tileShape) ?? ''));
+      if (tabs) row.classList.add('pv-navtabs');
       const group = String(lit(v.objects?.bookmarks?.[0]?.properties?.bookmarkGroup) ?? '');
-      if (v.type === 'pageNavigator') pages.forEach((p, i) => { if (!p.hidden && p.kind === 'page') row.append(h('button', { type: 'button', class: 'pv-tile', 'aria-pressed': String(p === page), onclick: () => { this.mark = undefined; this.goTo(i); } }, p.title)); });
-      else for (const b of this.file.report!.bookmarks.filter(x => !group || x.group === group || x.name === group)) row.append(h('button', { type: 'button', class: 'pv-tile', 'aria-pressed': String(this.mark === b), onclick: () => this.applyMark(b) }, b.title));
+      const objs: any[] = v.objects?.pages ?? [], base = objs.find(o => !o.selector?.id)?.properties ?? {};
+      const own = new Map<string, unknown>(objs.filter(o => o.selector?.id && o.properties?.showPage !== undefined).map(o => [o.selector.id, lit(o.properties.showPage)]));
+      const listed = (p: (typeof pages)[number]) => (own.has(p.name) ? own.get(p.name) === true : p.kind === 'page' && lit(base.showByDefault) !== false && (!p.hidden || lit(base.showHiddenPages) === true));
+      if (v.type === 'pageNavigator') pages.forEach((p, i) => { if (p.kind !== 'tooltip' && listed(p)) row.append(h('button', { type: 'button', class: 'pv-tile', 'aria-pressed': String(p === page), onclick: () => { this.mark = undefined; this.goTo(i); } }, p.title)); });
+      else {
+        const chosen = String(lit(v.objects?.bookmarks?.[0]?.properties?.selectedBookmark) ?? '');
+        for (const b of this.file.report!.bookmarks.filter(x => !group || x.group === group || x.name === group)) row.append(h('button', { type: 'button', class: 'pv-tile', title: b.title, 'aria-pressed': String(this.mark ? this.mark === b : b.name === chosen), onclick: () => this.applyMark(b) }, b.title));
+      }
+      // Power BI fills the box with equal tiles: one row unless set otherwise.
+      const n = row.children.length, cols = Number(lit(lay.columnCount)) || 0, rows = Number(lit(lay.rowCount)) || 0;
+      const vertical = /vert|^1$/i.test(orient), grid = /grid|^2$/i.test(orient);
+      const c = grid ? cols || Math.ceil(n / (rows || 1)) : vertical ? 1 : n;
+      row.style.gridTemplateColumns = `repeat(${Math.max(1, c)}, minmax(0, 1fr))`;
       box.append(row);
       return;
     }
@@ -731,7 +956,7 @@ class View {
         }
       } catch (e) { passOn(e); /* left out of the summary */ }
     }
-    box.append(...(lines.length ? lines.map(l => h('p', { class: 'pv-para pv-narr' }, l)) : [h('p', { class: 'pv-small' }, this.s.noRows)]), h('p', { class: 'pv-small pv-dimtext' }, this.s.narrNote));
+    box.append(...(lines.length ? lines.map(l => h('p', { class: 'pv-para pv-narr' }, l)) : [h('p', { class: 'pv-small' }, this.s.noRows)]));
     return { missed: 0, cut: false };
   }
 
@@ -769,7 +994,7 @@ class View {
         h('strong', {}, pct ? `${x.score.toFixed(2)}x` : `+${val(x.score)}`));
       left.append(btn);
     }
-    box.append(h('p', { class: 'pv-kiq' }, question), h('div', { class: 'pv-ki' }, left, right), h('p', { class: 'pv-small pv-dimtext' }, this.s.kiNote));
+    box.append(h('p', { class: 'pv-kiq' }, question), h('div', { class: 'pv-ki' }, left, right));
     pick(res.list[0], left.querySelector('button') ?? undefined);
     return { missed: 0, cut: false };
   }
@@ -921,7 +1146,7 @@ class View {
         if (!d.rows.length) return this.empty(box, d);
         const look = this.looker(d.rows, d.extra).at, ruled = pr.rule ? d.rows.map((r, i) => colorOf(pr.rule, look(r), this.colors()) ?? col[i % col.length]) : undefined;
         const c: ChartData = { labels: d.rows.map(r => show(r[0], d.groups[0].format) || '(blank)'), series: [{ name: d.measures[0]?.label ?? '', values: d.rows.map(r => toNum(r[k])), color: col[0], format: d.measures[0]?.format }], w, h: ht, colors: ruled ?? col };
-        const o = this.picker(d, redraw);
+        const o = this.picker(d, redraw, v);
         box.append(v.type === 'treemap' ? treemap(c, o) : v.type === 'funnel' ? axisChart(c, { ...o, horizontal: true }) : pieChart(c, { ...o, donut: v.type === 'donutChart' }));
         return done(d);
       }
@@ -994,12 +1219,15 @@ class View {
   }
 
   /** Clicking a bar filters the page by it. */
-  private picker(d: Data, redraw: () => void): BarOptions {
+  private picker(d: Data, redraw: () => void, v: Visual): BarOptions {
     const g = d.groups[0];
     if (!g) return {};
     const key = pickKey(g.ref), now = this.picks.get(key), labels = [...new Map(d.rows.map(r => [show(r[0]), r[0]])).values()];
+    // The visual picked in keeps all its parts and marks the picked one, as the bar charts do.
+    const picked = now ? new Set(labels.map((x, i) => (now.some(n => compare(n, x) === 0) ? i : -1)).filter(i => i >= 0)) : undefined;
     return {
-      onPick: i => { const val = labels[i]; if (now?.length === 1 && compare(now[0], val) === 0) this.picks.delete(key); else this.picks.set(key, [val]); this.pickFrom.delete(key); redraw(); },
+      picked,
+      onPick: i => { const val = labels[i]; if (now?.length === 1 && compare(now[0], val) === 0) { this.picks.delete(key); this.pickFrom.delete(key); } else { this.picks.set(key, [val]); this.pickFrom.set(key, v.id); } redraw(); },
     };
   }
 
