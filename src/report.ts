@@ -22,6 +22,8 @@ export interface Visual {
   filters: Filter[];
   objects: Json;
   container: Json;
+  /** Which branches were open: decomposition trees and matrices. */
+  expansion?: Json;
 }
 export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string }
 export interface Report { pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array> }
@@ -148,7 +150,7 @@ function fromLayout(j: Json): Report | undefined {
             hidden: sv?.display?.mode === 'hidden' || c.singleVisualGroup?.display?.mode === 'hidden', group: c.parentGroupName,
             title: titleOf(sv?.vcObjects), titleShown: shownOf(sv?.vcObjects), roles,
             sort: (q?.OrderBy ?? []).map((o: Json) => ({ field: fieldOf(o.Expression, from), desc: o.Direction === 2 })),
-            filters: filtersOf(v.filters), objects: sv?.objects ?? {}, container: sv?.vcObjects ?? {},
+            filters: filtersOf(v.filters), objects: sv?.objects ?? {}, container: sv?.vcObjects ?? {}, expansion: sv?.expansionStates,
           };
         }).filter((v: Visual | null) => v),
       };
@@ -186,7 +188,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
           x: pos.x ?? 0, y: pos.y ?? 0, w: pos.width ?? 0, h: pos.height ?? 0, z: pos.z ?? 0,
           hidden: !!v.isHidden, group: v.parentGroupName, title: titleOf(sv?.visualContainerObjects), titleShown: shownOf(sv?.visualContainerObjects), roles,
           sort: (sv?.query?.sortDefinition?.sort ?? []).map((s: Json) => ({ field: fieldOf(s.field), desc: s.direction === 'Descending' })),
-          filters: filtersOf(v.filterConfig?.filters), objects: sv?.objects ?? {}, container: sv?.visualContainerObjects ?? {},
+          filters: filtersOf(v.filterConfig?.filters), objects: sv?.objects ?? {}, container: sv?.visualContainerObjects ?? {}, expansion: sv?.expansionStates,
         });
       }
       return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), background: pageColor(p.objects), visuals };

@@ -2,6 +2,7 @@ import { Ctx, DateTime, DaxError, compare, type Value } from 'daxlang';
 import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.js';
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type ChartData, type Dot, type Series } from './charts.js';
 import { readPbix, type PbixFile } from './file.js';
+import { drawMap, geographyOf } from './map.js';
 import { fieldOf, lit, slicerFilter, type Filter, type Json, type Page, type Visual } from './report.js';
 import type { PbixTable } from './model.js';
 import { EN, FR, type Strings } from './strings.js';
@@ -269,9 +270,106 @@ class View {
     return changed ? { ...v, roles } : v;
   }
 
+  /** A map: shapes filled by value, or bubbles. Undefined when its places cannot be placed. */
+  private mapVisual(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void): { missed: number; cut: boolean } | undefined {
+    const b = this.binding!, role = (...names: string[]) => names.find(n => v.roles[n]?.length);
+    const placeRole = role('Category', 'Location', 'category'), latRole = role('Latitude', 'latitude'), lonRole = role('Longitude', 'longitude');
+    const sizeRole = role('Size', 'Values', 'size'), colorRole = role('Value', 'Color', 'Gradient', 'color'), seriesRole = role('Series', 'Legend');
+    const filled = /^(filledMap|shapeMap)$/.test(v.type);
+    const by = [placeRole, seriesRole].filter((x): x is string => !!x);
+    // Latitude and longitude, as columns to group by or as numbers to average.
+    const latCol = latRole && b.columnOf(v.roles[latRole][0].field), lonCol = lonRole && b.columnOf(v.roles[lonRole][0].field);
+    const vv: Visual = { ...v, roles: { ...v.roles } };
+    if (latCol && lonCol) { vv.roles.__lat = v.roles[latRole!]; vv.roles.__lon = v.roles[lonRole!]; by.push('__lat', '__lon'); }
+    const measureRoles = [sizeRole, colorRole, latCol ? undefined : latRole, lonCol ? undefined : lonRole].filter((x): x is string => !!x);
+    const d = b.data(vv, by, measureRoles, ctx, after, { levels: 1, max: 5000 });
+    if (d.measures.some(m => m.error) && d.measures.every(m => m.error)) { box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: d.measures[0].error! }))); return { missed: d.missed, cut: false }; }
+    const gi = (r: string) => { let k = 0; for (const x of by) { const n = (vv.roles[x] ?? []).filter(p => b.columnOf(p.field)).length ? 1 : 0; if (x === r) return n ? k : -1; k += n; } return -1; };
+    const mi = (r: string | undefined) => (r ? d.measures.findIndex(m => m.role === r) : -1), k = d.groups.length;
+    const pi = placeRole ? gi(placeRole) : -1, si = seriesRole ? gi(seriesRole) : -1, lai = latCol ? gi('__lat') : -1, loi = lonCol ? gi('__lon') : -1;
+    const num = (r: Value[], i: number, m: boolean) => (i < 0 ? null : toNum(r[m ? k + i : i]));
+    const spots = d.rows.map(r => ({
+      place: pi >= 0 ? show(r[pi]) : undefined,
+      lat: lai >= 0 ? num(r, lai, false) : num(r, mi(latRole), true), lon: loi >= 0 ? num(r, loi, false) : num(r, mi(lonRole), true),
+      size: num(r, mi(sizeRole), true), color: num(r, mi(colorRole), true), series: si >= 0 ? show(r[si]) : undefined,
+      tip: [...d.groups.map((g, i) => (i === lai || i === loi ? '' : `${show(r[i], g.format)}`)).filter(x => x), ...d.measures.map((m, i) => `${m.label}: ${show(r[k + i], m.format)}`)].join('\n'),
+    }));
+    if (!spots.length) { this.empty(box, d); return { missed: d.missed, cut: d.truncated }; }
+    const hasPoints = spots.some(s => s.lat != null && s.lon != null);
+    const holder = h('div', { class: 'pv-mapbox' });
+    box.append(holder);
+    const places = [...new Set(spots.map(s => s.place).filter((x): x is string => !!x))];
+    const key = pi >= 0 ? pickKey(d.groups[pi].ref) : '';
+    void (async () => {
+      try {
+        const geo = await geographyOf(places);
+        if (!geo && !hasPoints) {
+          holder.append(h('p', { class: 'pv-small' }, this.s.noPlaces));
+          const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); holder.append(this.grid(d, [])); } }, this.s.showData);
+          holder.append(open);
+          return;
+        }
+        const svg = await drawMap(spots, { w, h: ht, filled: filled && !!geo, colors: this.colors(), geo, onPick: key ? place => { const val = d.rows.find(r => show(r[pi]) === place)?.[pi] ?? null; const now = this.picks.get(key); if (now?.length === 1 && compare(now[0], val) === 0) this.picks.delete(key); else this.picks.set(key, [val]); redraw(); } : undefined });
+        if (this.alive) holder.append(svg);
+      } catch (e) { holder.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
+    })();
+    return { missed: d.missed, cut: d.truncated };
+  }
+
+  /** A measure split by one field after another; a click opens a branch. */
+  private decomposition(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[]) {
+    const b = this.binding!, measure = (v.roles.Analyze ?? [])[0], expr = measure && b.expressionOf(measure.field), fmt = measure && b.formatOf(measure.field);
+    if (!expr) { box.append(h('p', { class: 'pv-small' }, this.s.noRows)); return { missed: 0, cut: false }; }
+    // Levels in the order they were opened, then the others.
+    const fields = (v.roles.ExplainBy ?? []).filter(p => b.columnOf(p.field));
+    const opened: string[] = (v.expansion?.[0]?.levels ?? []).map((l: Json) => l.queryRefs?.[0]).filter((x: unknown) => typeof x === 'string');
+    fields.sort((x, y) => (opened.indexOf(x.ref) + 1 || 99) - (opened.indexOf(y.ref) + 1 || 99));
+    const path: Value[] = [];
+    for (let n = v.expansion?.[0]?.root, k = 0; n && k < fields.length; k++) {
+      const next = (n.children ?? []).find((c: Json) => c.isToggled);
+      const val = next && lit(next.identityValues?.[0]);
+      if (val === undefined) break;
+      path.push(val instanceof Date ? new DateTime(val.getTime() / 86400000 + 25569) : (val as Value));
+      n = next;
+    }
+    const value = (c: Ctx) => { const r = b.engine.query([], [{ name: 'v', expression: expr }], c); if (r.errors[0]) throw new DaxError(r.errors[0]); return r.rows[0]?.[0] ?? null; };
+    const tree = h('div', { class: 'pv-tree' });
+    const draw = (open: Value[]) => {
+      tree.replaceChildren();
+      let c = ctx;
+      const total = value(c), rootCol = h('div', { class: 'pv-treecol' }, h('div', { class: 'pv-treehead' }, measure.label));
+      rootCol.append(node(measure.label, total, total, open.length > 0, () => draw(open.length ? [] : [])));
+      tree.append(rootCol);
+      for (let k = 0; k <= open.length && k < fields.length; k++) {
+        if (k === open.length && k > 0) break;
+        const f = fields[k], ref = b.columnOf(f.field)!, res = b.engine.query([ref], [{ name: 'v', expression: expr }], c, { max: 2000 });
+        const rows = res.rows.filter(r => r[1] !== null).sort((x, y) => (toNum(y[1]) ?? 0) - (toNum(x[1]) ?? 0)), top = Math.max(...rows.map(r => Math.abs(toNum(r[1]) ?? 0)), 0);
+        const col = h('div', { class: 'pv-treecol' }, h('div', { class: 'pv-treehead' }, f.label));
+        for (const r of rows.slice(0, 12)) {
+          const on = k < open.length && compare(open[k], r[0]) === 0;
+          col.append(node(show(r[0], b.col(ref)?.format) || '(blank)', r[1], top, on, () => draw(on ? open.slice(0, k) : [...open.slice(0, k), r[0]])));
+        }
+        if (rows.length > 12) col.append(h('p', { class: 'pv-small' }, `+${rows.length - 12}`));
+        tree.append(col);
+        if (k < open.length) c = b.engine.context([{ ...ref, values: [open[k]] }], c);
+      }
+    };
+    const node = (label: string, val: Value, top: Value, on: boolean, click: () => void) => {
+      const n = toNum(val) ?? 0, w = top ? Math.abs(n) / Math.abs(toNum(top) ?? 1) : 0, bar = h('span', { class: n < 0 ? 'pv-treebar pv-neg' : 'pv-treebar' });
+      bar.style.width = `${Math.max(1, Math.round(w * 100))}%`;
+      return h('button', { type: 'button', class: 'pv-treenode', title: `${label}: ${show(val, fmt)}`, 'aria-pressed': String(on), onclick: click }, h('span', { class: 'pv-treelabel' }, label), h('span', { class: 'pv-treeval' }, show(val, fmt)), h('span', { class: 'pv-treetrack' }, bar));
+    };
+    void after;
+    try { draw(path); } catch (e) { box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); return { missed: 0, cut: false }; }
+    box.append(tree);
+    return { missed: 0, cut: false };
+  }
+
   private orderBy(cat: ColumnRef, by: ColumnRef, ctx: Ctx): Map<string, Value> | undefined {
     try {
-      const q = (t: string) => `'${t.replace(/'/g, "''")}'`, r = this.binding!.engine.query([cat], [{ name: 'o', expression: `MIN(${q(by.table)}[${by.column.replace(/]/g, ']]')}])` }], ctx);
+      // A column ordered by another, as month names by month numbers, sorts by that one.
+      const sortBy = this.binding!.col(by)?.sortBy, col = sortBy ? sortBy : by.column;
+      const q = (t: string) => `'${t.replace(/'/g, "''")}'`, r = this.binding!.engine.query([cat], [{ name: 'o', expression: `MIN(${q(by.table)}[${col.replace(/]/g, ']]')}])` }], ctx);
       return r.errors[0] ? undefined : new Map(r.rows.map(x => [show(x[0]), x[1]]));
     } catch { return undefined; }
   }
@@ -376,6 +474,8 @@ class View {
     }
     const kind = AXIS[v.type];
     if (kind) return this.axis(v, box, w, ht, ctx, after, redraw, kind);
+    if (MAPS.test(v.type) || (v.roles.latitude && v.roles.longitude)) { const r = this.mapVisual(v, box, w, ht, ctx, after, redraw); if (r) return r; }
+    if (v.type === 'decompositionTreeVisual') return this.decomposition(v, box, ctx, after);
     if (v.type === 'waterfallChart') {
       const d = b.data(v, ['Category'], ['Y'], ctx, after, { levels: 1, max: 500 });
       if (failed(d)) return done(d);
@@ -745,6 +845,7 @@ function relative(f: Filter | undefined): string | undefined {
   const word = UNITS[u === 0 ? 0 : u === 1 ? 1 : u === 2 ? 2 : 3];
   return `${n < 0 ? 'Last' : 'Next'} ${Math.abs(n)} ${word}${Math.abs(n) > 1 ? 's' : ''}`;
 }
+const MAPS = /^(map|filledMap|shapeMap|azureMap|esriVisual)$/;
 const NAMES: Record<string, string> = { map: 'Map', filledMap: 'Map', shapeMap: 'Map', azureMap: 'Map', esriVisual: 'Map', keyDriversVisual: 'Key influencers', decompositionTreeVisual: 'Decomposition tree', qnaVisual: 'Q&A', aiNarratives: 'Smart narrative', scriptVisual: 'Script visual', pythonVisual: 'Python visual' };
 const TITLED = /^(barChart|clusteredBarChart|hundredPercentStackedBarChart|columnChart|clusteredColumnChart|hundredPercentStackedColumnChart|lineChart|areaChart|stackedAreaChart|hundredPercentStackedAreaChart|lineStackedColumnComboChart|lineClusteredColumnComboChart|pieChart|donutChart|treemap|funnel|scatterChart|gauge|waterfallChart|ribbonChart|map|filledMap|shapeMap|azureMap)$/;
 /** "Sales and Cost by Year and Region", as Power BI names a chart that has no title of its own. */

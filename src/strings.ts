@@ -6,7 +6,7 @@ export const EN = {
   formulaFailed: 'Not worked out: {why}', cut: 'Only the first rows are shown.', custom: 'Custom visual', clear: 'Clear', all: 'All',
   rows: '{n} rows', columns: '{n} columns', exportCsv: 'Export as CSV', hiddenTables: 'Hidden tables', measures: 'Measures', calcColumns: 'Calculated columns', calcTables: 'Calculated tables',
   relationships: 'Links between tables', inactive: 'inactive', both: 'both ways', roles: 'Row rules by role', tryIt: 'Try a formula', run: 'Run', result: 'Result', search: 'Search', total: 'Total',
-  tryHint: 'For example SUM(Sales[Amount]) or VALUES(Product[Color])', noQueries: 'This file has no queries.', noFormulas: 'This file has no formulas.', fromReport: 'Worked out here, not by Power BI. Check important numbers.', image: 'Picture from the web, not loaded', live: 'Direct connection: the rows are on a server.', resetPicks: 'Clear choices', from: 'from', to: 'to', showData: 'Show its data',
+  tryHint: 'For example SUM(Sales[Amount]) or VALUES(Product[Color])', noQueries: 'This file has no queries.', noFormulas: 'This file has no formulas.', fromReport: 'Worked out here, not by Power BI. Check important numbers.', image: 'Picture from the web, not loaded', live: 'Direct connection: the rows are on a server.', resetPicks: 'Clear choices', from: 'from', to: 'to', showData: 'Show its data', noPlaces: 'These places (cities or postal codes, say) cannot be placed without an online map service.',
 };
 export type Strings = typeof EN;
 export const FR: Strings = {
@@ -17,5 +17,5 @@ export const FR: Strings = {
   formulaFailed: 'Non calculé : {why}', cut: 'Seules les premières lignes sont affichées.', custom: 'Visuel personnalisé', clear: 'Effacer', all: 'Tout',
   rows: '{n} lignes', columns: '{n} colonnes', exportCsv: 'Exporter en CSV', hiddenTables: 'Tables masquées', measures: 'Mesures', calcColumns: 'Colonnes calculées', calcTables: 'Tables calculées',
   relationships: 'Liens entre les tables', inactive: 'inactif', both: 'dans les deux sens', roles: 'Règles de lignes par rôle', tryIt: 'Essayer une formule', run: 'Calculer', result: 'Résultat', search: 'Rechercher', total: 'Total',
-  tryHint: 'Par exemple SUM(Ventes[Montant]) ou VALUES(Produit[Couleur])', noQueries: 'Ce fichier n’a pas de requêtes.', noFormulas: 'Ce fichier n’a pas de formules.', fromReport: 'Calculé ici, pas par Power BI. Vérifiez les chiffres importants.', image: 'Image du web, non chargée', live: 'Connexion directe : les lignes sont sur un serveur.', resetPicks: 'Effacer les choix', from: 'du', to: 'au', showData: 'Voir ses données',
+  tryHint: 'Par exemple SUM(Ventes[Montant]) ou VALUES(Produit[Couleur])', noQueries: 'Ce fichier n’a pas de requêtes.', noFormulas: 'Ce fichier n’a pas de formules.', fromReport: 'Calculé ici, pas par Power BI. Vérifiez les chiffres importants.', image: 'Image du web, non chargée', live: 'Connexion directe : les lignes sont sur un serveur.', resetPicks: 'Effacer les choix', from: 'du', to: 'au', showData: 'Voir ses données', noPlaces: 'Ces lieux (villes ou codes postaux, par exemple) ne peuvent pas être placés sans service de cartes en ligne.',
 };
