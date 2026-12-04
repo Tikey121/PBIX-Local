@@ -24,11 +24,17 @@ export interface Data {
 }
 
 export class Binding {
-  readonly engine: Engine;
+  engine: Engine;
+  /** The engine with every row; `engine` may be a role's view of it. */
+  readonly full: Engine;
   private readonly cols = new Map<string, PbixColumn>();
   constructor(readonly model: PbixModel) {
-    this.engine = new Engine(model);
+    this.engine = this.full = new Engine(model);
     for (const t of model.tables) for (const c of t.columns) this.cols.set(`${t.name}\u0001${c.name}`.toLowerCase(), c);
+  }
+  /** Show the data as a role sees it, or every row when no role is given. */
+  viewAs(filters?: { table: string; expression: string }[], user?: string) {
+    this.engine = filters ? this.full.secure(filters, user) : this.full;
   }
   col(r: ColumnRef): PbixColumn | undefined { return this.cols.get(pickKey(r).toLowerCase()); }
 

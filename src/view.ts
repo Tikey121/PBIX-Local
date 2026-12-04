@@ -54,6 +54,7 @@ interface CellRules { by: Map<string, Json>; extra: { key: string; expression: s
 class View {
   private file!: PbixFile;
   private binding?: Binding;
+  private roleChoice?: string;
   private readonly urls = new Map<string, string>();
   private picks: Picks = new Map();
   private body = h('div', { class: 'pv-body' });
@@ -134,11 +135,33 @@ class View {
     // Tooltip pages are shown on hover only.
     pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', hidden: p.kind === 'tooltip', onclick: () => { this.mark = undefined; pick(i); } }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
     const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? this.s.fromReport : this.file.modelError ?? this.s.noModel;
-    this.body.append(list, h('p', { class: 'pv-note' }, note), stage);
+    this.body.append(list, h('p', { class: 'pv-note' }, note), ...this.roleBar(() => pick(this.page)), stage);
     pick(this.page);
     let width = stage.clientWidth;
     this.observer = new ResizeObserver(() => { if (Math.abs(stage.clientWidth - width) > 4) { width = stage.clientWidth; this.drawPage(pages[this.page], stage); } });
     this.observer.observe(stage);
+  }
+
+  /** "View as": the report as one of the model's roles sees it. */
+  private roleBar(redraw: () => void): HTMLElement[] {
+    const roles = this.file.model?.roles.filter(r => r.filters.length) ?? [], b = this.binding;
+    if (!roles.length || !b) return [];
+    const wantsUser = (i: number) => roles[i]?.filters.some(f => /USER(NAME|PRINCIPALNAME|OBJECTID)\s*\(/i.test(f.expression)) ?? false;
+    const warn = h('span', { class: 'pv-small pv-warn' });
+    const user = h('input', { type: 'text', class: 'pv-select', 'aria-label': this.s.asUser, placeholder: this.s.asUser, hidden: true, onchange: () => apply() }) as HTMLInputElement;
+    const pick = h('select', { class: 'pv-select', 'aria-label': this.s.viewAs, onchange: () => apply() }, h('option', { value: '' }, this.s.everyone), ...roles.map((r, i) => h('option', { value: String(i) }, r.name))) as HTMLSelectElement;
+    const apply = () => {
+      const i = pick.value === '' ? -1 : Number(pick.value);
+      user.hidden = !wantsUser(i);
+      warn.textContent = '';
+      if (!user.hidden && !user.value) { warn.textContent = this.s.typeUser; b.viewAs(); this.picks = new Map(); redraw(); return; }
+      try { b.viewAs(i < 0 ? undefined : roles[i].filters, user.value || undefined); } catch (e) { b.viewAs(); warn.textContent = fill(this.s.roleFailed, { why: (e as Error).message }); }
+      this.picks = new Map();
+      redraw();
+    };
+    if (this.roleChoice) { pick.value = this.roleChoice; }
+    pick.addEventListener('change', () => { this.roleChoice = pick.value; });
+    return [h('label', { class: 'pv-rolebar' }, this.s.viewAs, ' ', pick, user, warn)];
   }
 
   /** Choices saved in the slicers of a page. */
