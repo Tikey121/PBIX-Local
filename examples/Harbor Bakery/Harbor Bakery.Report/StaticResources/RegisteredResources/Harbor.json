@@ -1,0 +1,16 @@
+{
+ "name": "Harbor",
+ "dataColors": [
+  "#B5651D",
+  "#6B8F71",
+  "#D9A441",
+  "#7D5A50",
+  "#4F6D7A",
+  "#C97B63",
+  "#A3B18A",
+  "#E0C9A6"
+ ],
+ "background": "#FFFFFF",
+ "foreground": "#3B2A1E",
+ "tableAccent": "#B5651D"
+}

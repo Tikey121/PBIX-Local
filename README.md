@@ -12,6 +12,10 @@ It is the Power BI viewer of [Omnitext](https://github.com/hikashop-nicolas/omni
 - **.pbit** templates: the report and its formulas, without data.
 - **.pbip** projects, as a zip or the files of their folder (TMDL or model.bim, PBIR or report.json).
 
+A template or project has no stored data, but its calculated tables and columns are worked out
+here, so a model made of DAX formulas alone shows everything. `examples/Harbor Bakery` is one,
+with made-up figures (`examples/make-harbor-bakery.py` writes it).
+
 Files protected with a sensitivity label cannot be read, and the viewer says so.
 
 ## What it shows

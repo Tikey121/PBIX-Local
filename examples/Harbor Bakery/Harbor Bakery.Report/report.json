@@ -1,0 +1,182 @@
+{
+ "config": "{\"version\": \"5.43\", \"themeCollection\": {\"customTheme\": {\"name\": \"Harbor.json\", \"version\": \"5.43\", \"type\": 1}}, \"activeSectionIndex\": 0}",
+ "filters": "[]",
+ "layoutOptimization": 0,
+ "resourcePackages": [
+  {
+   "resourcePackage": {
+    "disabled": false,
+    "items": [
+     {
+      "name": "Harbor.json",
+      "path": "Harbor.json",
+      "type": 201
+     }
+    ],
+    "name": "RegisteredResources",
+    "type": 1
+   }
+  }
+ ],
+ "sections": [
+  {
+   "name": "Section0",
+   "displayName": "Overview",
+   "ordinal": 0,
+   "width": 1280,
+   "height": 720,
+   "displayOption": 1,
+   "filters": "[]",
+   "config": "{\"objects\": {\"background\": [{\"properties\": {\"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#F6EFE6'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}]}}",
+   "visualContainers": [
+    {
+     "x": 24,
+     "y": 14,
+     "z": 1000,
+     "width": 760,
+     "height": 64,
+     "config": "{\"name\": \"v0001\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 24, \"y\": 14, \"z\": 1000, \"width\": 760, \"height\": 64, \"tabOrder\": 1000}}], \"singleVisual\": {\"visualType\": \"textbox\", \"drillFilterOtherVisuals\": true, \"objects\": {\"general\": [{\"properties\": {\"paragraphs\": [{\"textRuns\": [{\"value\": \"Harbor Bakery\", \"textStyle\": {\"fontFamily\": \"Segoe UI Semibold\", \"fontSize\": \"22pt\", \"color\": \"#5A3A22\"}}, {\"value\": \"  Sales, January 2025 to June 2026\", \"textStyle\": {\"fontFamily\": \"Segoe UI\", \"fontSize\": \"12pt\", \"color\": \"#8A6F5A\"}}]}]}}]}, \"vcObjects\": {}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 1000,
+     "y": 14,
+     "z": 2000,
+     "width": 256,
+     "height": 70,
+     "config": "{\"name\": \"v0002\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 1000, \"y\": 14, \"z\": 2000, \"width\": 256, \"height\": 70, \"tabOrder\": 2000}}], \"singleVisual\": {\"visualType\": \"slicer\", \"projections\": {\"Values\": [{\"queryRef\": \"Calendar.Year\", \"active\": true}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"c\", \"Entity\": \"Calendar\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"c\"}}, \"Property\": \"Year\"}, \"Name\": \"Calendar.Year\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {\"data\": [{\"properties\": {\"mode\": {\"expr\": {\"Literal\": {\"Value\": \"'Basic'\"}}}}}], \"general\": [{\"properties\": {\"orientation\": {\"expr\": {\"Literal\": {\"Value\": \"1D\"}}}}}]}, \"vcObjects\": {\"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"false\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 24,
+     "y": 96,
+     "z": 3000,
+     "width": 222,
+     "height": 104,
+     "config": "{\"name\": \"v0003\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 24, \"y\": 96, \"z\": 3000, \"width\": 222, \"height\": 104, \"tabOrder\": 3000}}], \"singleVisual\": {\"visualType\": \"card\", \"projections\": {\"Values\": [{\"queryRef\": \"Sales.Revenue\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}, \"Name\": \"Sales.Revenue\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {\"labels\": [{\"properties\": {\"fontSize\": {\"expr\": {\"Literal\": {\"Value\": \"26D\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#5A3A22'\"}}}}}}}], \"categoryLabels\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}}}]}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 262,
+     "y": 96,
+     "z": 4000,
+     "width": 222,
+     "height": 104,
+     "config": "{\"name\": \"v0004\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 262, \"y\": 96, \"z\": 4000, \"width\": 222, \"height\": 104, \"tabOrder\": 4000}}], \"singleVisual\": {\"visualType\": \"card\", \"projections\": {\"Values\": [{\"queryRef\": \"Sales.Units sold\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Units sold\"}, \"Name\": \"Sales.Units sold\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {\"labels\": [{\"properties\": {\"fontSize\": {\"expr\": {\"Literal\": {\"Value\": \"26D\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#5A3A22'\"}}}}}}}], \"categoryLabels\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}}}]}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 500,
+     "y": 96,
+     "z": 5000,
+     "width": 222,
+     "height": 104,
+     "config": "{\"name\": \"v0005\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 500, \"y\": 96, \"z\": 5000, \"width\": 222, \"height\": 104, \"tabOrder\": 5000}}], \"singleVisual\": {\"visualType\": \"card\", \"projections\": {\"Values\": [{\"queryRef\": \"Sales.Average price\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Average price\"}, \"Name\": \"Sales.Average price\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {\"labels\": [{\"properties\": {\"fontSize\": {\"expr\": {\"Literal\": {\"Value\": \"26D\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#5A3A22'\"}}}}}}}], \"categoryLabels\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}}}]}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 738,
+     "y": 96,
+     "z": 6000,
+     "width": 222,
+     "height": 104,
+     "config": "{\"name\": \"v0006\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 738, \"y\": 96, \"z\": 6000, \"width\": 222, \"height\": 104, \"tabOrder\": 6000}}], \"singleVisual\": {\"visualType\": \"card\", \"projections\": {\"Values\": [{\"queryRef\": \"Sales.Growth on last year\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Growth on last year\"}, \"Name\": \"Sales.Growth on last year\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {\"labels\": [{\"properties\": {\"fontSize\": {\"expr\": {\"Literal\": {\"Value\": \"26D\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#5A3A22'\"}}}}}}}], \"categoryLabels\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}}}]}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 976,
+     "y": 96,
+     "z": 7000,
+     "width": 280,
+     "height": 290,
+     "config": "{\"name\": \"v0007\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 976, \"y\": 96, \"z\": 7000, \"width\": 280, \"height\": 290, \"tabOrder\": 7000}}], \"singleVisual\": {\"visualType\": \"donutChart\", \"projections\": {\"Category\": [{\"queryRef\": \"Product.Category\", \"active\": true}], \"Y\": [{\"queryRef\": \"Sales.Revenue\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"p\", \"Entity\": \"Product\", \"Type\": 0}, {\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"p\"}}, \"Property\": \"Category\"}, \"Name\": \"Product.Category\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}, \"Name\": \"Sales.Revenue\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}], \"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"text\": {\"expr\": {\"Literal\": {\"Value\": \"'Revenue by category'\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 24,
+     "y": 216,
+     "z": 8000,
+     "width": 936,
+     "height": 280,
+     "config": "{\"name\": \"v0008\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 24, \"y\": 216, \"z\": 8000, \"width\": 936, \"height\": 280, \"tabOrder\": 8000}}], \"singleVisual\": {\"visualType\": \"lineClusteredColumnComboChart\", \"projections\": {\"Category\": [{\"queryRef\": \"Calendar.Month\", \"active\": true}], \"Y\": [{\"queryRef\": \"Sales.Revenue\"}], \"Y2\": [{\"queryRef\": \"Sales.Revenue last year\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"c\", \"Entity\": \"Calendar\", \"Type\": 0}, {\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"c\"}}, \"Property\": \"Month\"}, \"Name\": \"Calendar.Month\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}, \"Name\": \"Sales.Revenue\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue last year\"}, \"Name\": \"Sales.Revenue last year\"}], \"OrderBy\": [{\"Direction\": 1, \"Expression\": {\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"c\"}}, \"Property\": \"Month\"}}}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}], \"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"text\": {\"expr\": {\"Literal\": {\"Value\": \"'Revenue by month, against last year'\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 24,
+     "y": 512,
+     "z": 9000,
+     "width": 460,
+     "height": 190,
+     "config": "{\"name\": \"v0009\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 24, \"y\": 512, \"z\": 9000, \"width\": 460, \"height\": 190, \"tabOrder\": 9000}}], \"singleVisual\": {\"visualType\": \"clusteredBarChart\", \"projections\": {\"Category\": [{\"queryRef\": \"Product.Product\", \"active\": true}], \"Y\": [{\"queryRef\": \"Sales.Revenue\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"p\", \"Entity\": \"Product\", \"Type\": 0}, {\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"p\"}}, \"Property\": \"Product\"}, \"Name\": \"Product.Product\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}, \"Name\": \"Sales.Revenue\"}], \"OrderBy\": [{\"Direction\": 2, \"Expression\": {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}}}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}], \"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"text\": {\"expr\": {\"Literal\": {\"Value\": \"'Best sellers'\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 500,
+     "y": 512,
+     "z": 10000,
+     "width": 460,
+     "height": 190,
+     "config": "{\"name\": \"v0010\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 500, \"y\": 512, \"z\": 10000, \"width\": 460, \"height\": 190, \"tabOrder\": 10000}}], \"singleVisual\": {\"visualType\": \"tableEx\", \"projections\": {\"Values\": [{\"queryRef\": \"Store.Store\", \"active\": true}, {\"queryRef\": \"Store.Town\"}, {\"queryRef\": \"Sales.Revenue\"}, {\"queryRef\": \"Sales.Units sold\"}, {\"queryRef\": \"Sales.Growth on last year\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}, {\"Name\": \"t\", \"Entity\": \"Store\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"t\"}}, \"Property\": \"Store\"}, \"Name\": \"Store.Store\"}, {\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"t\"}}, \"Property\": \"Town\"}, \"Name\": \"Store.Town\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}, \"Name\": \"Sales.Revenue\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Units sold\"}, \"Name\": \"Sales.Units sold\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Growth on last year\"}, \"Name\": \"Sales.Growth on last year\"}], \"OrderBy\": [{\"Direction\": 2, \"Expression\": {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}}}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}], \"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"text\": {\"expr\": {\"Literal\": {\"Value\": \"'Stores'\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 976,
+     "y": 402,
+     "z": 11000,
+     "width": 280,
+     "height": 300,
+     "config": "{\"name\": \"v0011\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 976, \"y\": 402, \"z\": 11000, \"width\": 280, \"height\": 300, \"tabOrder\": 11000}}], \"singleVisual\": {\"visualType\": \"columnChart\", \"projections\": {\"Category\": [{\"queryRef\": \"Store.Store\", \"active\": true}], \"Series\": [{\"queryRef\": \"Product.Category\"}], \"Y\": [{\"queryRef\": \"Sales.Revenue\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"p\", \"Entity\": \"Product\", \"Type\": 0}, {\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}, {\"Name\": \"t\", \"Entity\": \"Store\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"t\"}}, \"Property\": \"Store\"}, \"Name\": \"Store.Store\"}, {\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"p\"}}, \"Property\": \"Category\"}, \"Name\": \"Product.Category\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}, \"Name\": \"Sales.Revenue\"}], \"OrderBy\": [{\"Direction\": 2, \"Expression\": {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}}}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}], \"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"text\": {\"expr\": {\"Literal\": {\"Value\": \"'Revenue by store'\"}}}}}]}}}",
+     "filters": "[]"
+    }
+   ]
+  },
+  {
+   "name": "Section1",
+   "displayName": "Stores",
+   "ordinal": 1,
+   "width": 1280,
+   "height": 720,
+   "displayOption": 1,
+   "filters": "[]",
+   "config": "{\"objects\": {\"background\": [{\"properties\": {\"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#F6EFE6'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}]}}",
+   "visualContainers": [
+    {
+     "x": 24,
+     "y": 14,
+     "z": 12000,
+     "width": 760,
+     "height": 64,
+     "config": "{\"name\": \"v0012\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 24, \"y\": 14, \"z\": 12000, \"width\": 760, \"height\": 64, \"tabOrder\": 12000}}], \"singleVisual\": {\"visualType\": \"textbox\", \"drillFilterOtherVisuals\": true, \"objects\": {\"general\": [{\"properties\": {\"paragraphs\": [{\"textRuns\": [{\"value\": \"Harbor Bakery\", \"textStyle\": {\"fontFamily\": \"Segoe UI Semibold\", \"fontSize\": \"22pt\", \"color\": \"#5A3A22\"}}, {\"value\": \"  Stores and products\", \"textStyle\": {\"fontFamily\": \"Segoe UI\", \"fontSize\": \"12pt\", \"color\": \"#8A6F5A\"}}]}]}}]}, \"vcObjects\": {}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 24,
+     "y": 96,
+     "z": 13000,
+     "width": 760,
+     "height": 300,
+     "config": "{\"name\": \"v0013\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 24, \"y\": 96, \"z\": 13000, \"width\": 760, \"height\": 300, \"tabOrder\": 13000}}], \"singleVisual\": {\"visualType\": \"pivotTable\", \"projections\": {\"Rows\": [{\"queryRef\": \"Store.Town\", \"active\": true}, {\"queryRef\": \"Store.Store\"}], \"Columns\": [{\"queryRef\": \"Product.Category\"}], \"Values\": [{\"queryRef\": \"Sales.Revenue\", \"active\": true}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"p\", \"Entity\": \"Product\", \"Type\": 0}, {\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}, {\"Name\": \"t\", \"Entity\": \"Store\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"t\"}}, \"Property\": \"Town\"}, \"Name\": \"Store.Town\"}, {\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"t\"}}, \"Property\": \"Store\"}, \"Name\": \"Store.Store\"}, {\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"p\"}}, \"Property\": \"Category\"}, \"Name\": \"Product.Category\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Revenue\"}, \"Name\": \"Sales.Revenue\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}], \"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"text\": {\"expr\": {\"Literal\": {\"Value\": \"'Revenue by store and category'\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 24,
+     "y": 412,
+     "z": 14000,
+     "width": 1232,
+     "height": 290,
+     "config": "{\"name\": \"v0014\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 24, \"y\": 412, \"z\": 14000, \"width\": 1232, \"height\": 290, \"tabOrder\": 14000}}], \"singleVisual\": {\"visualType\": \"lineChart\", \"projections\": {\"Category\": [{\"queryRef\": \"Calendar.Month\", \"active\": true}], \"Y\": [{\"queryRef\": \"Sales.Units sold\"}], \"Series\": [{\"queryRef\": \"Product.Category\"}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"c\", \"Entity\": \"Calendar\", \"Type\": 0}, {\"Name\": \"p\", \"Entity\": \"Product\", \"Type\": 0}, {\"Name\": \"s\", \"Entity\": \"Sales\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"c\"}}, \"Property\": \"Month\"}, \"Name\": \"Calendar.Month\"}, {\"Measure\": {\"Expression\": {\"SourceRef\": {\"Source\": \"s\"}}, \"Property\": \"Units sold\"}, \"Name\": \"Sales.Units sold\"}, {\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"p\"}}, \"Property\": \"Category\"}, \"Name\": \"Product.Category\"}], \"OrderBy\": [{\"Direction\": 1, \"Expression\": {\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"c\"}}, \"Property\": \"Month\"}}}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}], \"title\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"text\": {\"expr\": {\"Literal\": {\"Value\": \"'Units by month'\"}}}}}]}}}",
+     "filters": "[]"
+    },
+    {
+     "x": 800,
+     "y": 96,
+     "z": 15000,
+     "width": 456,
+     "height": 300,
+     "config": "{\"name\": \"v0015\", \"layouts\": [{\"id\": 0, \"position\": {\"x\": 800, \"y\": 96, \"z\": 15000, \"width\": 456, \"height\": 300, \"tabOrder\": 15000}}], \"singleVisual\": {\"visualType\": \"slicer\", \"projections\": {\"Values\": [{\"queryRef\": \"Product.Product\", \"active\": true}]}, \"prototypeQuery\": {\"Version\": 2, \"From\": [{\"Name\": \"p\", \"Entity\": \"Product\", \"Type\": 0}], \"Select\": [{\"Column\": {\"Expression\": {\"SourceRef\": {\"Source\": \"p\"}}, \"Property\": \"Product\"}, \"Name\": \"Product.Product\"}]}, \"drillFilterOtherVisuals\": true, \"objects\": {}, \"vcObjects\": {\"background\": [{\"properties\": {\"show\": {\"expr\": {\"Literal\": {\"Value\": \"true\"}}}, \"color\": {\"solid\": {\"color\": {\"expr\": {\"Literal\": {\"Value\": \"'#FFFFFF'\"}}}}}, \"transparency\": {\"expr\": {\"Literal\": {\"Value\": \"0D\"}}}}}]}}}",
+     "filters": "[]"
+    }
+   ]
+  }
+ ]
+}
