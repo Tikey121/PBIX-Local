@@ -10,7 +10,7 @@ export function svg(tag: string, a: Attrs = {}, ...kids: (Node | string)[]): SVG
   e.append(...kids);
   return e;
 }
-export interface Series { name: string; values: (number | null)[]; color: string; format?: string; line?: boolean; second?: boolean }
+export interface Series { /** The part picked elsewhere on the page, drawn over the faded whole. */ hl?: (number | null)[]; name: string; values: (number | null)[]; color: string; format?: string; line?: boolean; second?: boolean }
 export interface ChartData { labels: string[]; series: Series[]; w: number; h: number; legend?: boolean }
 
 export const toNum = (v: Value): number | null => (v === null || typeof v === 'string' ? null : typeof v === 'boolean' ? Number(v) : v instanceof DateTime ? v.v : Number.isFinite(v) ? v : null);
@@ -113,7 +113,9 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
         if (v === null) return;
         const from = stack === 'none' ? Math.max(a, 0) : v >= 0 ? p : m, to = stack === 'none' ? v : from + v;
         if (v >= 0) p = to; else m = to;
-        g.append(svg('rect', { x: Math.min(X(from), X(to)), y: stack === 'none' ? y0 + k * each : y0, width: Math.max(0.5, Math.abs(X(to) - X(from))), height: Math.max(1, each - (stack === 'none' ? 1 : 0)), fill: s.color }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}`)));
+        const hv = s.hl ? s.hl[i] ?? 0 : undefined, yy = stack === 'none' ? y0 + k * each : y0, hh = Math.max(1, each - (stack === 'none' ? 1 : 0));
+        g.append(svg('rect', { x: Math.min(X(from), X(to)), y: yy, width: Math.max(0.5, Math.abs(X(to) - X(from))), height: hh, fill: s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
+        if (hv) g.append(svg('rect', { x: Math.min(X(from), X(from + hv)), y: yy, width: Math.max(0.5, Math.abs(X(from + hv) - X(from))), height: hh, fill: s.color, 'pointer-events': 'none' }));
       });
       click(g, o, i);
       root.append(g);
@@ -145,7 +147,9 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
       if (v === null) return;
       const from = stack === 'none' ? Math.max(a, 0) : v >= 0 ? p : m, to = stack === 'none' ? v : from + v;
       if (v >= 0) p = to; else m = to;
-      g.append(svg('rect', { x: cx - bw / 2 + (stack === 'none' ? k * each : 0), y: Math.min(Y(from), Y(to)), width: Math.max(0.5, each - (stack === 'none' && each > 4 ? 1 : 0)), height: Math.max(0.5, Math.abs(Y(to) - Y(from))), fill: s.color }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}`)));
+      const hv = s.hl ? s.hl[i] ?? 0 : undefined, xx = cx - bw / 2 + (stack === 'none' ? k * each : 0), ww = Math.max(0.5, each - (stack === 'none' && each > 4 ? 1 : 0));
+      g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(to)), width: ww, height: Math.max(0.5, Math.abs(Y(to) - Y(from))), fill: s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
+      if (hv) g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(from + hv)), width: ww, height: Math.max(0.5, Math.abs(Y(from + hv) - Y(from))), fill: s.color, 'pointer-events': 'none' }));
     });
     click(g, o, i);
     root.append(g);
@@ -172,6 +176,7 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
 function click(g: SVGElement, o: BarOptions, i: number) {
   if (!o.onPick) return;
   g.classList.add('pv-click');
+  g.dataset.i = String(i);
   g.addEventListener('click', () => o.onPick!(i));
 }
 

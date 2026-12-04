@@ -61,6 +61,11 @@ class View {
   private observer?: ResizeObserver;
   private pageSeen = '';
   private history: number[] = [];
+  /** Which visual each pick came from: charts are highlighted by picks made in other charts. */
+  private pickFrom = new Map<string, string>();
+  private hl?: Ctx;
+  /** Drill level and the values drilled into, by visual. */
+  private drill = new Map<string, { level: number; into: { key: string; ref: ColumnRef; value: Value }[] }>();
   /** The bookmark last applied: its filters, slicer choices and shown visuals win over the file's. */
   private mark?: Bookmark;
   private goTo: (i: number, carry?: Picks) => void = () => {};
@@ -370,9 +375,24 @@ class View {
       const own = /slicer/i.test(v.type) ? Object.values(v.roles)[0]?.[0]?.field : undefined, ref = own && this.binding.columnOf(own);
       const picks: Picks = new Map(this.picks);
       if (ref) picks.delete(pickKey(ref));
+      // The chart a pick was made in keeps all its values and marks the picked one.
+      for (const [k, from] of this.pickFrom) if (from === v.id) picks.delete(k);
       // A slicer lists its values whatever it has chosen itself.
       const saved = this.saved(p).filter(f => { const r = this.binding!.columnOf(f.field); return !(ref && r && pickKey(r) === pickKey(ref)); });
-      const { ctx, after, missed } = this.binding.context([...this.reportFilters(), ...this.pageFilters(p), ...saved, ...v.filters], picks);
+      const filters = [...this.reportFilters(), ...this.pageFilters(p), ...saved, ...v.filters];
+      const { ctx, after, missed } = this.binding.context(filters, picks);
+      // A chart picked in another chart shows the picked part over its faded whole.
+      this.hl = undefined;
+      const others = [...picks.keys()].filter(k => this.pickFrom.has(k) && this.pickFrom.get(k) !== v.id);
+      if (AXIS[v.type] && others.length) {
+        const rest: Picks = new Map([...picks].filter(([k]) => !others.includes(k)));
+        this.hl = ctx;
+        const base = this.binding.context(filters, rest).ctx;
+        const r = this.render(this.withParams(v, base), box, w, ht, base, after, redraw, p);
+        this.hl = undefined;
+        if (missed + r.missed) this.missedNote.hidden = false;
+        return;
+      }
       const r = this.render(/slicer/i.test(v.type) ? v : this.withParams(v, ctx), box, w, ht, ctx, after, redraw, p);
       // Said once for the page, not on every visual.
       if (missed + r.missed) this.missedNote.hidden = false;
@@ -821,16 +841,31 @@ class View {
     if (!g) return {};
     const key = pickKey(g.ref), now = this.picks.get(key), labels = [...new Map(d.rows.map(r => [show(r[0]), r[0]])).values()];
     return {
-      onPick: i => { const val = labels[i]; if (now?.length === 1 && compare(now[0], val) === 0) this.picks.delete(key); else this.picks.set(key, [val]); redraw(); },
+      onPick: i => { const val = labels[i]; if (now?.length === 1 && compare(now[0], val) === 0) this.picks.delete(key); else this.picks.set(key, [val]); this.pickFrom.delete(key); redraw(); },
     };
   }
 
+  private drillOn?: (value: Value) => void;
   private axis(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, kind: AxisKind) {
     const b = this.binding!, col = this.colors();
     const cat = v.roles.Category?.length ? 'Category' : v.roles.Rows?.length ? 'Rows' : 'Category';
-    const active = (v.roles[cat] ?? []).filter(p => p.active);
-    const vv: Visual = { ...v, roles: { ...v.roles, [cat]: active.length ? active.slice(-1) : (v.roles[cat] ?? []).slice(0, 1) } };
+    const levels = (v.roles[cat] ?? []).filter(p => b.columnOf(p.field)), active = levels.filter(p => p.active);
+    // A hierarchy on the axis can be drilled: up and down a level, or into one value by double click.
+    const dr = this.drill.get(v.id) ?? { level: Math.max(0, active.length ? levels.indexOf(active.at(-1)!) : 0), into: [] };
+    const hlCtx = this.hl;
+    for (const x of dr.into) { ctx = b.engine.context([{ ...x.ref, values: [x.value] }], ctx); }
+    const vv: Visual = { ...v, roles: { ...v.roles, [cat]: levels.length ? [levels[Math.min(dr.level, levels.length - 1)]] : [] } };
+    if (levels.length > 1) {
+      const set = (n: typeof dr) => { this.drill.set(v.id, n); redraw(); };
+      box.append(h('div', { class: 'pv-drillbar' },
+        h('button', { type: 'button', class: 'pv-link', disabled: dr.level === 0, title: this.s.drillUp, 'aria-label': this.s.drillUp, onclick: () => set({ level: dr.level - 1, into: dr.into.slice(0, Math.max(0, dr.into.length - 1)) }) }, '↑'),
+        h('button', { type: 'button', class: 'pv-link', disabled: dr.level >= levels.length - 1, title: this.s.drillDown, 'aria-label': this.s.drillDown, onclick: () => set({ level: dr.level + 1, into: dr.into }) }, '↓'),
+        h('span', { class: 'pv-small' }, [...dr.into.map(x => show(x.value)), levels[Math.min(dr.level, levels.length - 1)].label].join(' › '))));
+      this.drillOn = (value: Value) => { const ref = b.columnOf(levels[dr.level].field)!; if (dr.level < levels.length - 1) set({ level: dr.level + 1, into: [...dr.into, { key: pickKey(ref), ref, value }] }); };
+    } else this.drillOn = undefined;
     const d = b.data(vv, [cat, 'Series'], ['Y', 'Y2'], ctx, after, { levels: 1, max: 5000 });
+    let hld: typeof d | undefined;
+    if (hlCtx) { let hc = hlCtx; for (const x of dr.into) hc = b.engine.context([{ ...x.ref, values: [x.value] }], hc); hld = b.data(vv, [cat, 'Series'], ['Y', 'Y2'], hc, after, { levels: 1, max: 5000 }); }
     const errs = d.measures.filter(m => m.error);
     if (errs.length) box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: errs[0].error! })));
     if (errs.length && errs.length === d.measures.length) return { missed: d.missed, cut: false };
@@ -856,7 +891,9 @@ class View {
       const m = d.measures[mi], values = new Array<number | null>(labels.length).fill(null);
       for (const r of d.rows) if (pick(r)) { const i = index.get(lab(r)); if (i !== undefined) values[i] = toNum(r[k + mi]); }
       const second = m.role === 'Y2';
-      series.push({ name, values, color, format: m.format, line: kind.line === 'all' || (kind.line === 'second' && second), second: second && kind.line === 'second' && d.measures.some(x => x.role === 'Y') });
+      let hl: (number | null)[] | undefined;
+      if (hld) { hl = new Array<number | null>(labels.length).fill(0); for (const r of hld.rows) if (pick(r)) { const i = index.get(lab(r)); if (i !== undefined) hl[i] = toNum(r[k + mi]); } }
+      series.push({ hl, name, values, color, format: m.format, line: kind.line === 'all' || (kind.line === 'second' && second), second: second && kind.line === 'second' && d.measures.some(x => x.role === 'Y') });
     };
     const si = hasCat ? 1 : 0;
     d.measures.forEach((m, mi) => {
@@ -871,9 +908,11 @@ class View {
     if (hasCat) {
       const key = pickKey(d.groups[0].ref), now = this.picks.get(key);
       if (now) o.picked = new Set(cats.map((x, i) => (now.some(n => compare(n, x) === 0) ? i : -1)).filter(i => i >= 0));
-      o.onPick = i => { if (now?.length === 1 && compare(now[0], cats[i]) === 0) this.picks.delete(key); else this.picks.set(key, [cats[i]]); redraw(); };
+      o.onPick = i => { if (now?.length === 1 && compare(now[0], cats[i]) === 0) { this.picks.delete(key); this.pickFrom.delete(key); } else { this.picks.set(key, [cats[i]]); this.pickFrom.set(key, v.id); } redraw(); };
     }
-    box.append(axisChart(c, o));
+    const chart = axisChart(c, o);
+    if (this.drillOn && hasCat) { const go = this.drillOn; chart.addEventListener('dblclick', e => { const g = (e.target as Element).closest('g.pv-click') as SVGGElement | null; const i = g ? Number(g.dataset.i) : NaN; if (Number.isFinite(i)) go(cats[i]); }); }
+    box.append(chart);
     return { missed: d.missed, cut: d.truncated };
   }
 
