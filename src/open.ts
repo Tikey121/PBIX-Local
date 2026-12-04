@@ -3,7 +3,9 @@ import { DateTime, type ColumnData, type Value } from 'daxlang';
 import { Protected, readPbix, type PbixFile } from './file.js';
 
 /** Cells decoded in the worker at most; bigger models are opened on the page. */
-const BUDGET = 40e6;
+const BUDGET = 300e6;
+/** Tables up to this many rows have their rows on the page too; bigger ones keep them in the worker only. */
+const SMALL = 10000;
 
 type Dict = Value[] | Float64Array | (Value | { dt: number })[];
 interface PackedColumn { codes?: Int32Array; dict?: Dict; dates?: boolean; error?: string }
@@ -29,7 +31,7 @@ export function packFile(bytes: Uint8Array): { msg: Packed; file?: PbixFile } {
   if (tables.reduce((n, t) => n + t.rows * t.columns.length, 0) > BUDGET) return { msg: { big: true } };
   const cols: PackedColumn[] = [];
   for (const t of tables) for (const c of t.columns) {
-    try { const d = c.data(); cols.push({ codes: d.codes, ...packDict(d.dict) }); } catch (e) { cols.push({ error: (e as Error).message }); }
+    try { const d = c.data(); cols.push({ codes: t.rows <= SMALL ? d.codes : undefined, ...packDict(d.dict) }); } catch (e) { cols.push({ error: (e as Error).message }); }
   }
   // Posted as a copy: the functions stay behind.
   const plain = { ...file, model: file.model && { ...file.model, tables: tables.map(t => ({ ...t, columns: t.columns.map(c => ({ ...c, data: undefined })) })) } } as unknown as PbixFile;
@@ -42,7 +44,13 @@ function unpack(p: { file: PbixFile; cols: PackedColumn[] }): PbixFile {
   for (const t of p.file.model?.tables ?? []) for (const c of t.columns) {
     const pc = p.cols[i++]!;
     let data: ColumnData | undefined;
-    c.data = () => { if (pc.error) throw new Error(pc.error); return (data ??= { codes: pc.codes!, dict: unpackDict(pc) }); };
+    c.data = () => {
+      if (pc.error) throw new Error(pc.error);
+      if (data) return data;
+      const dict = unpackDict(pc);
+      // A big table's rows stay in the worker: only its values are here.
+      return (data = pc.codes ? { codes: pc.codes, dict } : { dict, get codes(): Int32Array { throw new Error(`The rows of ${t.name} are in the worker`); } });
+    };
   }
   return p.file;
 }

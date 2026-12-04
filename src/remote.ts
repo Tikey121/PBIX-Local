@@ -49,6 +49,7 @@ export class Remote {
   drawing = false;
   gen = 0;
   private cache = new Map<string, unknown>();
+  private once = new Map<string, unknown>();
   private pending = new Map<string, Promise<unknown>>();
   private waiting = new Map<number, { key: string; done: (v: unknown) => void; fail: (e: unknown) => void }>();
   private next = 0;
@@ -59,7 +60,8 @@ export class Remote {
       this.waiting.delete(m.id);
       if (this.pending.get(p.key)) this.pending.delete(p.key);
       if (m.cancelled) { p.fail(new Error('cancelled')); return; }
-      this.keep(p.key, m.failed !== undefined ? { failed: m.failed, dax: !!m.dax } : m.value);
+      // Big answers (a whole table as CSV) are handed over once, not kept.
+      if (p.key.startsWith('csv\u0001')) this.once.set(p.key, m.value); else this.keep(p.key, m.failed !== undefined ? { failed: m.failed, dax: !!m.dax } : m.value);
       p.done(undefined);
     };
   }
@@ -73,6 +75,7 @@ export class Remote {
   run<T>(op: string, args: unknown[], local: () => T): T {
     if (!this.drawing) return local();
     const e = this.engine(), plain = toPlain(args, e), key = `${op}\u0001${keyOf(plain)}`;
+    if (this.once.has(key)) { const v = this.once.get(key); this.once.delete(key); return fromPlain(v, e) as T; }
     if (this.cache.has(key)) {
       const v = this.cache.get(key);
       // Seen recently: move it to the end.

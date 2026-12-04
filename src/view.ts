@@ -9,8 +9,9 @@ import { geocode, GEOCODER_HOST, MOST_PLACES } from './places.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
 import { fieldOf, lit, slicerFilter, type Bookmark, type FieldExpr, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
-import type { PbixModel, PbixTable } from './model.js';
+import type { PbixTable } from './model.js';
 import { forecast } from './forecast.js';
+import { tableCsv, tableRows, tableSizes } from './rows.js';
 import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
@@ -66,6 +67,7 @@ class View {
   private remote?: Remote;
   private roleChoice?: string;
   private roleUser = '';
+  private roleWarn: HTMLElement = h('span');
   /** What the person allowed to come from the web: picture hosts, and place lookups. */
   private allowed = { images: new Set<string>(), places: false };
   /** Picture hosts met on the page, asked about together. */
@@ -128,14 +130,27 @@ class View {
   private offload(box: HTMLElement, run: () => void, tries = 0) {
     const r = this.remote;
     if (!r) { run(); return; }
-    const gen = r.gen;
+    const gen = r.gen, was = r.drawing;
     r.drawing = true;
     try { run(); } catch (e) {
       if (!(e instanceof Need)) throw e;
       box.replaceChildren(h('div', { class: 'pv-wait', role: 'status', 'aria-label': this.s.opening }));
       const again = () => { if (this.alive && r.gen === gen && tries < 40) this.later(() => { box.replaceChildren(); this.offload(box, run, tries + 1); }); };
       e.wait.then(again, () => undefined);
-    } finally { r.drawing = false; }
+    } finally { r.drawing = was; }
+  }
+
+  /** Work sent to the worker outside drawing, as on a click: resolves once the answer is in. */
+  private async away<T>(f: () => T): Promise<T> {
+    const r = this.remote;
+    if (!r) return f();
+    for (let i = 0; ; i++) {
+      const was = r.drawing;
+      r.drawing = true;
+      let wait: Promise<unknown>;
+      try { return f(); } catch (e) { if (!(e instanceof Need) || i > 40) throw e; wait = e.wait; } finally { r.drawing = was; }
+      await wait.catch(() => undefined);
+    }
   }
 
   private stop() { this.queue = []; this.observer?.disconnect(); this.observer = undefined; }
@@ -193,7 +208,10 @@ class View {
       try { b.viewAs(i < 0 ? undefined : roles[i].filters, user.value || undefined); } catch (e) { b.viewAs(); warn.textContent = fill(this.s.roleFailed, { why: (e as Error).message }); }
       this.picks = new Map();
       redraw();
+      // With a worker the role is tried there: its failure comes back later.
+      if (this.remote) this.away(() => b.off('role', [], () => '')).then(why => { if (why) this.roleWarn.textContent = fill(this.s.roleFailed, { why }); }, () => undefined);
     };
+    this.roleWarn = warn;
     if (this.roleChoice) { pick.value = this.roleChoice; user.hidden = !wantsUser(Number(pick.value)); user.value = this.roleUser; }
     return [h('label', { class: 'pv-rolebar' }, this.s.viewAs, ' ', pick, user, warn)];
   }
@@ -285,8 +303,8 @@ class View {
       if (!label) { hide(); return; }
       if (label === shown) { if (this.tip) this.place(this.tip, e); return; }
       clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const all = b.query([ref], [], new Ctx(), { max: 5000 }).rows.map(r => r[0]), val = all.find(x => (show(x, b.col(ref)?.format) || '(blank)') === label);
+      timer = window.setTimeout(async () => {
+        const all = (await this.away(() => b.query([ref], [], new Ctx(), { max: 5000 }))).rows.map(r => r[0]), val = all.find(x => (show(x, b.col(ref)?.format) || '(blank)') === label);
         if (val === undefined) return;
         this.tip?.remove();
         shown = label;
@@ -549,7 +567,7 @@ class View {
           const place = async () => {
             const n = Math.min(MOST_PLACES, places.length), status = h('p', { class: 'pv-small', role: 'status' }, fill(this.s.placing, { done: 0, n }));
             holder.replaceChildren(status);
-            const ref = pi >= 0 ? d.groups[pi].ref : undefined, context = this.placeContext(ref, ctx);
+            const ref = pi >= 0 ? d.groups[pi].ref : undefined, context = await this.away(() => this.placeContext(ref, ctx));
             const paint = async (at: Map<string, [number, number] | null>, done: boolean) => {
               for (const s of spots) { const ll = s.place ? at.get(s.place) : undefined; if (ll) { s.lat = ll[0]; s.lon = ll[1]; } }
               const missing = places.filter(x => at.get(x) === null), lines = (missing.length ? 20 : 0) + (done && places.length > n ? 20 : 0) + (done ? 0 : 20);
@@ -602,7 +620,7 @@ class View {
     const b = this.binding!, p = readPackage(raw), proj = Object.entries(v.roles).filter(([, l]) => l.length);
     const fallback = (why: string) => {
       box.replaceChildren(h('p', { class: 'pv-small' }, `${p?.name || this.s.custom}: ${why}`));
-      if (proj.length) { const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); try { const d = b.data({ ...v, roles: { Values: proj.flatMap(([, l]) => l) } }, ['Values'], ['Values'], ctx, after, { max: 500 }); box.append(this.grid(d, [])); } catch (e) { box.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); } } }, this.s.showData); box.append(open); }
+      if (proj.length) { const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); const holder = h('div'); box.append(holder); this.offload(holder, () => { try { const d = b.data({ ...v, roles: { Values: proj.flatMap(([, l]) => l) } }, ['Values'], ['Values'], ctx, after, { max: 500 }); holder.append(this.grid(d, [])); } catch (e) { passOn(e); holder.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); } }); } }, this.s.showData); box.append(open); }
     };
     if (!p || !p.js) { fallback(this.s.notShown); return { missed: 0, cut: false }; }
     if (p.r) { fallback(this.s.needsR); return { missed: 0, cut: false }; }
@@ -667,14 +685,14 @@ class View {
     const saved = lit(v.objects?.hiddenProperties?.[0]?.properties?.savedUtterance) ?? lit(v.objects?.general?.[0]?.properties?.question);
     const out = h('div', { class: 'pv-qnaout' });
     const input = h('input', { type: 'search', class: 'pv-select pv-qna', value: typeof saved === 'string' ? saved : '', placeholder: this.s.qnaHint, 'aria-label': this.s.qnaHint }) as HTMLInputElement;
-    const answer = () => {
+    const answer = () => this.offload(out, () => {
       out.replaceChildren();
       const q = input.value.trim();
       if (!q) return;
       const asked = this.ask(q);
       if (!asked) { out.append(h('p', { class: 'pv-small' }, this.s.qnaNone)); return; }
       try { this.render(asked, out, w, Math.max(60, ht - 44), ctx, after, redraw, page); } catch (e) { passOn(e); out.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
-    };
+    });
     input.addEventListener('keydown', e => { if (e.key === 'Enter') answer(); });
     input.addEventListener('search', answer);
     box.append(input, out);
@@ -793,7 +811,7 @@ class View {
       tree.replaceChildren();
       let c = ctx;
       const total = value(c), rootCol = h('div', { class: 'pv-treecol' }, h('div', { class: 'pv-treehead' }, measure.label));
-      rootCol.append(node(measure.label, total, total, open.length > 0, () => draw(open.length ? [] : [])));
+      rootCol.append(node(measure.label, total, total, open.length > 0, () => redrawTree([])));
       tree.append(rootCol);
       for (let k = 0; k <= open.length && k < fields.length; k++) {
         if (k === open.length && k > 0) break;
@@ -802,13 +820,14 @@ class View {
         const col = h('div', { class: 'pv-treecol' }, h('div', { class: 'pv-treehead' }, f.label));
         for (const r of rows.slice(0, 12)) {
           const on = k < open.length && compare(open[k], r[0]) === 0;
-          col.append(node(show(r[0], b.col(ref)?.format) || '(blank)', r[1], top, on, () => draw(on ? open.slice(0, k) : [...open.slice(0, k), r[0]])));
+          col.append(node(show(r[0], b.col(ref)?.format) || '(blank)', r[1], top, on, () => redrawTree(on ? open.slice(0, k) : [...open.slice(0, k), r[0]])));
         }
         if (rows.length > 12) col.append(h('p', { class: 'pv-small' }, `+${rows.length - 12}`));
         tree.append(col);
         if (k < open.length) c = b.engine.context([{ ...ref, values: [open[k]] }], c);
       }
     };
+    const redrawTree = (open: Value[]) => this.offload(tree, () => { try { draw(open); } catch (e) { passOn(e); tree.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))); } });
     const node = (label: string, val: Value, top: Value, on: boolean, click: () => void) => {
       const n = toNum(val) ?? 0, w = top ? Math.abs(n) / Math.abs(toNum(top) ?? 1) : 0, bar = h('span', { class: n < 0 ? 'pv-treebar pv-neg' : 'pv-treebar' });
       bar.style.width = `${Math.max(1, Math.round(w * 100))}%`;
@@ -964,7 +983,9 @@ class View {
       // Behind a map there are often other visuals: the table waits to be asked for.
       const open = h('button', { type: 'button', class: 'pv-link', onclick: () => {
         open.remove();
-        try { const d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 500 }); box.append(this.grid(d, proj.map(x => x.label))); } catch (e) { passOn(e); box.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
+        const holder = h('div');
+        box.append(holder);
+        this.offload(holder, () => { try { const d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 500 }); holder.append(this.grid(d, proj.map(x => x.label))); } catch (e) { passOn(e); holder.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); } });
       } }, this.s.showData);
       box.append(open);
     }
@@ -1190,11 +1211,11 @@ class View {
     if (!ref || !b.col(ref)) { box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
     const key = pickKey(ref), typed = this.typed.get(key) ?? '';
     const input = h('input', { type: 'search', class: 'pv-select', value: typed, placeholder: this.s.search, 'aria-label': v.title ?? p.label }) as HTMLInputElement;
-    const apply = () => {
+    const apply = async () => {
       const t = input.value.trim().toLowerCase();
       this.typed.set(key, input.value);
       if (!t) this.picks.delete(key);
-      else { const all = b.query([ref], [], ctx, { max: 20000 }).rows.map(r => r[0]); this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t))); }
+      else { const all = (await this.away(() => b.query([ref], [], ctx, { max: 20000 }))).rows.map(r => r[0]); this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t))); }
       redraw();
     };
     input.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); });
@@ -1210,8 +1231,7 @@ class View {
     try {
       const { ctx, missed } = b.context([f], new Map());
       if (missed) return undefined;
-      const t = b.engine.store.tab(ref.table), col = t.byName.get(ref.column.toLowerCase())!, on = new Set<string>();
-      for (const r of ctx.visible(t)) on.add(show(col.value(r)));
+      const on = new Set(b.query([ref], [], ctx, { max: 20000, keepEmpty: true }).rows.map(r => show(r[0])));
       const chosen = all.filter(x => on.has(show(x)));
       return chosen.length < all.length ? chosen : undefined;
     } catch (e) { passOn(e); return undefined; }
@@ -1384,7 +1404,7 @@ class View {
             btn.textContent = open ? '−' : '+';
             if (!kids) {
               const at = tr.nextSibling, c = [...path, x.v].reduce<Ctx>((cc, val, i) => b.engine.context([{ ...b.columnOf(rowFields[i].field)!, values: [val] }], cc), ctx);
-              try { addRows(load(depth + 2, c), depth + 1, at, [...path, x.v]); } catch (e) { body.insertBefore(h('tr', {}, h('td', { class: 'pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))), at); }
+              this.away(() => load(depth + 2, c)).then(d => addRows(d, depth + 1, at, [...path, x.v]), e => body.insertBefore(h('tr', {}, h('td', { class: 'pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))), at));
               kids = [];
               for (let n = tr.nextElementSibling; n && n !== at; n = n.nextElementSibling) kids.push(n);
             }
@@ -1413,65 +1433,69 @@ class View {
   // ---- data
 
   private showData() {
-    // What the role chosen in "view as" may see.
-    const b = this.binding, m = b && b.engine !== b.full ? b.engine.model as PbixModel : this.file.model;
+    const m = this.file.model, b = this.binding;
     if (!m) { this.body.append(h('p', { class: 'pv-msg' }, this.file.modelError ?? this.s.noModel)); return; }
     const list = h('nav', { class: 'pv-side' }), main = h('div', { class: 'pv-main' });
     const pick = (t: PbixTable, btn: Element) => { for (const x of list.querySelectorAll('button')) x.setAttribute('aria-current', String(x === btn)); this.showTable(t, main); };
-    const button = (t: PbixTable) => { const x = h('button', { type: 'button', class: 'pv-item', onclick: () => pick(t, x) }, t.name, h('span', { class: 'pv-dimtext' }, t.rows.toLocaleString())); return x; };
+    const count = new Map<string, HTMLElement>();
+    const button = (t: PbixTable) => { const n = h('span', { class: 'pv-dimtext' }, t.rows.toLocaleString()), x = h('button', { type: 'button', class: 'pv-item', onclick: () => pick(t, x) }, t.name, n); count.set(t.name, n); return x; };
     const shown = m.tables.filter(t => !t.hidden && !t.auto), hidden = m.tables.filter(t => t.hidden || t.auto);
     list.append(...shown.map(button));
     if (hidden.length) list.append(h('details', {}, h('summary', {}, this.s.hiddenTables), ...hidden.map(button)));
     this.body.append(...this.roleBar(() => { this.body.replaceChildren(); this.showData(); }), h('div', { class: 'pv-split' }, list, main));
+    // Row counts of what the role chosen in "view as" may see.
+    if (b) this.away(() => b.off('sizes', [], () => tableSizes(b.engine.model))).then(n => { for (const [k, x] of count) if (n[k] !== undefined) x.textContent = n[k].toLocaleString(); }, () => undefined);
     const first = list.querySelector('button');
     if (first) first.click();
   }
 
+  /** Rows of a table, from the model seen ("view as"), wherever its rows are. */
+  private rowsOf(t: PbixTable, sort: number, desc: boolean, first: number, last: number): Promise<Value[][]> {
+    const b = this.binding;
+    if (!b) return Promise.resolve(tableRows(this.file.model!, t.name, sort, desc, first, last));
+    return this.away(() => b.off('rows', [t.name, sort, desc, first, last], () => tableRows(b.engine.model, t.name, sort, desc, first, last)));
+  }
+
   private showTable(t: PbixTable, main: HTMLElement) {
-    const cols = t.columns, ROW = 26;
-    let data: ReturnType<PbixTable['columns'][number]['data']>[];
-    try { data = cols.map(c => c.data()); } catch (e) { main.replaceChildren(h('p', { class: 'pv-msg' }, (e as Error).message)); return; }
-    let order: Int32Array | undefined, sorted = -1, desc = false;
-    const at = (r: number, k: number): Value => { const c = data[k].codes[order ? order[r] : r]; return c < 0 ? null : data[k].dict[c]; };
+    const cols = t.columns, ROW = 26, b = this.binding;
+    let sorted = -1, desc = false, n = t.rows, token = 0;
     const body = h('tbody'), above = h('tr', { 'aria-hidden': 'true' }), below = h('tr', { 'aria-hidden': 'true' });
-    const draw = () => {
-      const n = t.rows, first = Math.max(0, Math.floor(scroll.scrollTop / ROW) - 10), last = Math.min(n, first + Math.ceil((scroll.clientHeight || 500) / ROW) + 20);
+    const draw = async () => {
+      const mine = ++token, first = Math.max(0, Math.floor(scroll.scrollTop / ROW) - 10), last = Math.min(n, first + Math.ceil((scroll.clientHeight || 500) / ROW) + 20);
+      let got: Value[][];
+      try { got = await this.rowsOf(t, sorted, desc, first, last); } catch (e) { if (mine === token) body.replaceChildren(h('tr', {}, h('td', { class: 'pv-warn' }, (e as Error).message))); return; }
+      // A later scroll or sort has asked since.
+      if (mine !== token) return;
       above.style.height = `${first * ROW}px`;
-      below.style.height = `${(n - last) * ROW}px`;
-      const rows: Node[] = [above];
-      for (let r = first; r < last; r++) rows.push(h('tr', { 'aria-rowindex': r + 2 }, h('td', { class: 'pv-rownum' }, (r + 1).toLocaleString()), ...cols.map((c, k) => this.cell(at(r, k), c.format, c.category))));
-      rows.push(below);
-      body.replaceChildren(...rows);
+      below.style.height = `${(n - first - got.length) * ROW}px`;
+      body.replaceChildren(above, ...got.map((row, i) => h('tr', { 'aria-rowindex': first + i + 2 }, h('td', { class: 'pv-rownum' }, (first + i + 1).toLocaleString()), ...cols.map((c, k) => this.cell(row[k] ?? null, c.format, c.category)))), below);
     };
     const ths = cols.map((c, k) => h('th', { scope: 'col' }, h('button', { type: 'button', class: 'pv-sort', title: `${c.type}${c.description ? `\n${c.description}` : ''}${c.expression ? `\n= ${c.expression}` : ''}`, onclick: () => {
       desc = sorted === k ? !desc : false;
       sorted = k;
-      // Order the distinct values once, then count rows into place.
-      const { codes, dict } = data[k], rank = new Int32Array(dict.length + 1);
-      dict.map((_, i) => i).sort((x, y) => compare(dict[x], dict[y])).forEach((c2, i) => { rank[c2 + 1] = i + 1; });
-      order = Int32Array.from({ length: t.rows }, (_, i) => i).sort((x, y) => (rank[codes[x] + 1] - rank[codes[y] + 1]) * (desc ? -1 : 1) || x - y);
       ths.forEach((x, i) => x.setAttribute('aria-sort', i === k ? (desc ? 'descending' : 'ascending') : 'none'));
       scroll.scrollTop = 0;
-      draw();
+      void draw();
     } }, c.name)));
-    const scroll = h('div', { class: 'pv-scroll pv-big-scroll', tabindex: 0, onscroll: draw }, h('table', { class: 'pv-table pv-fixed', 'aria-rowcount': t.rows + 1 }, h('thead', {}, h('tr', {}, h('th'), ...ths)), body));
+    const table = h('table', { class: 'pv-table pv-fixed', 'aria-rowcount': n + 1 }, h('thead', {}, h('tr', {}, h('th'), ...ths)), body);
+    const scroll = h('div', { class: 'pv-scroll pv-big-scroll', tabindex: 0, onscroll: () => void draw() }, table);
+    const size = h('span', { class: 'pv-dimtext' }, `${fill(this.s.rows, { n: n.toLocaleString() })}, ${fill(this.s.columns, { n: cols.length })}`);
     main.replaceChildren(
-      h('div', { class: 'pv-head' }, h('strong', {}, t.name), h('span', { class: 'pv-dimtext' }, `${fill(this.s.rows, { n: t.rows.toLocaleString() })}, ${fill(this.s.columns, { n: cols.length })}`), h('button', { type: 'button', class: 'pv-btn', onclick: () => this.exportCsv(t) }, this.s.exportCsv)),
+      h('div', { class: 'pv-head' }, h('strong', {}, t.name), size, h('button', { type: 'button', class: 'pv-btn', onclick: () => void this.exportCsv(t) }, this.s.exportCsv)),
       ...(t.mode === 'directQuery' ? [h('p', { class: 'pv-note' }, this.s.live)] : []), scroll);
-    draw();
+    // The role seen may hide rows: count them first.
+    if (b) this.away(() => b.off('sizes', [], () => tableSizes(b.engine.model))).then(s => {
+      if (s[t.name] !== undefined && s[t.name] !== n) { n = s[t.name]; table.setAttribute('aria-rowcount', String(n + 1)); size.textContent = `${fill(this.s.rows, { n: n.toLocaleString() })}, ${fill(this.s.columns, { n: cols.length })}`; }
+      void draw();
+    }, () => void draw());
+    else void draw();
   }
 
-  private exportCsv(t: PbixTable) {
-    const quote = (x: string) => (/[",\r\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x), data = t.columns.map(c => c.data());
-    const texts = data.map(d => ['', ...d.dict.map(x => quote(typeof x === 'number' ? String(x) : x === null ? '' : String(x)))]);
-    const parts: string[] = ['﻿', `${t.columns.map(c => quote(c.name)).join(',')}\r\n`];
-    let buf: string[] = [];
-    for (let r = 0; r < t.rows; r++) {
-      buf.push(texts.map((x, k) => x[data[k].codes[r] + 1]).join(','));
-      if (buf.length === 5000) { parts.push(`${buf.join('\r\n')}\r\n`); buf = []; }
-    }
-    if (buf.length) parts.push(`${buf.join('\r\n')}\r\n`);
-    const blob = new Blob(parts, { type: 'text/csv' }), name = `${t.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`;
+  private async exportCsv(t: PbixTable) {
+    const b = this.binding;
+    let text: string;
+    try { text = b ? await this.away(() => b.off('csv', [t.name], () => tableCsv(b.engine.model, t.name))) : tableCsv(this.file.model!, t.name); } catch (e) { this.body.prepend(h('p', { class: 'pv-msg pv-warn' }, (e as Error).message)); return; }
+    const blob = new Blob([text], { type: 'text/csv' }), name = `${t.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`;
     if (this.o.onExport) { this.o.onExport(name, blob); return; }
     const url = URL.createObjectURL(blob);
     h('a', { href: url, download: name }).click();
@@ -1485,20 +1509,21 @@ class View {
     const out = h('div', { class: 'pv-doc' });
     if (b) {
       const area = h('textarea', { class: 'pv-try', rows: 3, 'aria-label': s.tryIt, placeholder: s.tryHint, spellcheck: 'false' }), res = h('div', { class: 'pv-result', 'aria-live': 'polite' });
-      const run = () => {
+      const run = () => this.offload(res, () => {
         const x = area.value.trim().replace(/^EVALUATE\s+/i, '');
         if (!x) return;
         try {
           let v: Value;
           try { v = b.scalar(x, undefined, 10000); } catch (e) {
+            passOn(e);
             if (!/table was given|is needed here/i.test((e as Error).message)) { if (!/^There is no|single value/.test((e as Error).message)) throw e; }
             const t = b.table(x, undefined, 10000);
             res.replaceChildren(h('div', { class: 'pv-scroll', tabindex: 0 }, h('table', { class: 'pv-table' }, h('thead', {}, h('tr', {}, ...t.columns.map(c => h('th', { scope: 'col' }, c)))), h('tbody', {}, ...t.rows.slice(0, 200).map(r => h('tr', {}, ...r.map(c => this.cell(c))))))), h('p', { class: 'pv-small' }, fill(s.rows, { n: t.rows.length.toLocaleString() })));
             return;
           }
           res.replaceChildren(h('p', { class: 'pv-answer' }, v === null ? '(blank)' : show(v)));
-        } catch (e) { res.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(s.formulaFailed, { why: (e as Error).message }))); }
-      };
+        } catch (e) { passOn(e); res.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(s.formulaFailed, { why: (e as Error).message }))); }
+      });
       area.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } });
       out.append(h('h3', {}, s.tryIt), area, h('button', { type: 'button', class: 'pv-btn', onclick: run }, s.run), res);
     }

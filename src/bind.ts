@@ -39,8 +39,9 @@ export class Binding {
   }
   /** Show the data as a role sees it, or every row when no role is given. */
   viewAs(filters?: { table: string; expression: string }[], user?: string) {
+    // With a worker, the role is applied there, where the rows are.
+    if (this.remote) { this.remote.reset({ viewAs: [filters, user] }); this.orders.clear(); return; }
     this.engine = filters ? this.full.secure(filters, user) : this.full;
-    this.remote?.reset({ viewAs: [filters, user] });
   }
   /** Work done away from the page while drawing, if a worker is there. */
   off<T>(op: string, args: unknown[], local: () => T): T { return this.remote ? this.remote.run(op, args, local) : local(); }
@@ -111,12 +112,20 @@ export class Binding {
     return c?.format;
   }
   /** A column ordered by another, as months are by their number. */
+  private orders = new Map<string, Map<string, Value>>();
   private orderKey(r: ColumnRef): ((v: Value) => Value) | undefined {
     const c = this.col(r), s = c?.sortBy ? this.col({ table: r.table, column: c.sortBy }) : undefined;
     if (!c || !s) return undefined;
-    const a = c.data(), o = s.data(), map = new Map<Value, Value>();
+    let map = this.orders.get(pickKey(r));
+    if (!map) { map = new Map(this.off('order', [r], () => this.orderPairs(r)).map(([v, k]) => [keyText(v), k])); this.orders.set(pickKey(r), map); }
+    const m = map;
+    return v => m.get(keyText(v)) ?? null;
+  }
+  /** Each value of a column with the value it is ordered by. */
+  orderPairs(r: ColumnRef): [Value, Value][] {
+    const c = this.col(r)!, s = this.col({ table: r.table, column: c.sortBy! })!, a = c.data(), o = s.data(), map = new Map<Value, Value>();
     for (let i = 0; i < a.codes.length; i++) if (a.codes[i] >= 0 && !map.has(a.dict[a.codes[i]])) map.set(a.dict[a.codes[i]], o.codes[i] < 0 ? null : o.dict[o.codes[i]]);
-    return v => map.get(v) ?? null;
+    return [...map];
   }
   sorter(r: ColumnRef): (x: Value, y: Value) => number {
     const k = this.orderKey(r);
@@ -201,6 +210,9 @@ export class Binding {
 
   /** The dates a "last 12 months" filter keeps, worked out now. */
   bounds(f: Filter): [Value, Value] | undefined {
+    return this.off('bounds', [f], () => this.span(f));
+  }
+  span(f: Filter): [Value, Value] | undefined {
     const c = f.where[0]?.Condition?.Between;
     try { return c ? [this.value(c.LowerBound, f.from), this.value(c.UpperBound, f.from)] : undefined; } catch { return undefined; }
   }

@@ -5,6 +5,7 @@ import { openFile, packFile } from '../src/open.js';
 import { readPbix } from '../src/file.js';
 import { Binding } from '../src/bind.js';
 import { Need, Remote } from '../src/remote.js';
+import { tableCsv, tableRows } from '../src/rows.js';
 
 const F = '/Users/nicolasclaverie/dev/pbix-corpus/AdventureWorks Sales.pbix';
 
@@ -25,8 +26,6 @@ describe.skipIf(!existsSync(F))('opening in a worker', () => {
   });
   it('gives back the same tables, numbers and visual data', async () => {
     const { file: got, worker } = await openFile(bytes, await fakeWorker()), ref = readPbix(bytes);
-    const q = "SUMX('Sales', 'Sales'[Sales Amount])";
-    expect(new Engine(got.model!).scalar(q, new Ctx())).toEqual(new Engine(ref.model!).scalar(q, new Ctx()));
     const dt = (m: typeof got) => m.model!.tables.find(t => t.name === 'Date')!.columns.find(c => c.type === 'dateTime')!.data().dict.slice(0, 3).map(String);
     expect(dt(got)).toEqual(dt(ref));
     // Each visual of the first page, worked out in the worker and here.
@@ -35,6 +34,14 @@ describe.skipIf(!existsSync(F))('opening in a worker', () => {
     const ask = async <T>(f: () => T): Promise<T> => {
       for (;;) { r.drawing = true; try { return f(); } catch (e) { if (!(e instanceof Need)) throw e; await e.wait; } finally { r.drawing = false; } }
     };
+    const q = "SUMX('Sales', 'Sales'[Sales Amount])";
+    expect(await ask(() => b.scalar(q, new Ctx()))).toEqual(new Engine(ref.model!).scalar(q, new Ctx()));
+    // Big tables keep their rows in the worker only; the Data tab asks for them.
+    const sales = got.model!.tables.find(t => t.name === 'Sales')!;
+    expect(() => sales.columns[0]!.data().codes).toThrow(/in the worker/);
+    expect(await ask(() => b.off('rows', ['Sales', 0, true, 0, 5], () => []))).toEqual(tableRows(ref.model!, 'Sales', 0, true, 0, 5));
+    expect((await ask(() => b.off('sizes', [], () => ({}))) as Record<string, number>).Sales).toBe(sales.rows);
+    expect((await ask(() => b.off('csv', ['Product'], () => ''))) as string).toBe(tableCsv(ref.model!, 'Product'));
     let n = 0;
     for (const v of got.report!.pages[0]!.visuals) {
       const roles = Object.keys(v.roles);
@@ -48,5 +55,5 @@ describe.skipIf(!existsSync(F))('opening in a worker', () => {
     }
     expect(n).toBeGreaterThan(2);
     r.destroy();
-  });
+  }, 60000);
 });
