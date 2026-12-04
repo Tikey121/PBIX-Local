@@ -183,7 +183,10 @@ class View {
     // Tooltip pages are shown on hover only.
     pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', hidden: p.kind === 'tooltip', onclick: () => { this.mark = undefined; pick(i); } }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
     const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? this.s.fromReport : this.file.modelError ?? this.s.noModel;
-    this.body.append(list, h('p', { class: 'pv-note' }, note), ...this.roleBar(() => pick(this.page)), stage);
+    // Power BI refuses a model with two equal paths between tables; say which one is taken.
+    const ties = this.binding?.engine.ambiguous() ?? [];
+    const tieNotes = ties.slice(0, 3).map(([x, y]) => h('p', { class: 'pv-note pv-warn' }, fill(this.s.equalPaths, { a: x, b: y })));
+    this.body.append(list, h('p', { class: 'pv-note' }, note), ...tieNotes, ...this.roleBar(() => pick(this.page)), stage);
     pick(this.page);
     let width = stage.clientWidth;
     this.observer = new ResizeObserver(() => { if (Math.abs(stage.clientWidth - width) > 4) { width = stage.clientWidth; this.drawPage(pages[this.page], stage); } });
