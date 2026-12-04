@@ -86,7 +86,7 @@ const HOST = String.raw`
     colorPalette: (function () { var used = {}, n = 0, pal = window.__palette; return { getColor: function (k) { if (!(k in used)) used[k] = pal[n++ % pal.length]; return { value: used[k] }; }, reset: function () { used = {}; n = 0; return this; }, isHighContrast: false, foreground: { value: '#252423' }, background: { value: '#ffffff' }, foregroundLight: { value: '#666666' }, foregroundDark: { value: '#000000' }, foregroundNeutralSecondary: { value: '#605E5C' }, backgroundLight: { value: '#f3f2f1' }, hyperlink: { value: '#0078d4' }, selection: { value: '#0078d4' } }; })(),
     tooltipService: { enabled: function () { return false; }, show: noop, move: noop, hide: noop },
     eventService: { renderingStarted: noop, renderingFinished: noop, renderingFailed: function (o, r) { parent.postMessage({ pv: 'error', message: String(r || 'failed') }, '*'); } },
-    persistProperties: noop, applyJsonFilter: noop, fetchMoreData: function () { return false; }, refreshHostData: noop, launchUrl: noop, displayWarningIcon: noop,
+    persistProperties: noop, applyJsonFilter: noop, fetchMoreData: function () { return false; }, refreshHostData: noop, launchUrl: function (u) { parent.postMessage({ pv: 'link', url: String(u) }, '*'); }, displayWarningIcon: noop,
     locale: 'en-US', allowInteractions: true, hostCapabilities: { allowInteractions: true }, instanceId: 'pv',
     createLocalizationManager: function () { return { getDisplayName: function (k) { return k; } }; },
     storageService: { get: function () { return Promise.reject(); }, set: function () { return Promise.resolve(0); }, remove: noop },
@@ -103,6 +103,7 @@ const HOST = String.raw`
   window.powerbi.visuals.SelectionId = { createNull: function () { return id(''); }, createWithId: function (x) { return id(JSON.stringify(x)); } };
   window.powerbi.VisualUpdateType = { Data: 2, Resize: 4, ViewMode: 8, Style: 16, ResizeEnd: 32, All: 62 };
   window.powerbi.VisualDataChangeOperationKind = { Create: 0, Append: 1 };
+  document.addEventListener('securitypolicyviolation', function (e) { if (/^img-src/.test(e.violatedDirective) && /^https:/.test(e.blockedURI)) parent.postMessage({ pv: 'blocked', url: e.blockedURI }, '*'); });
   window.onerror = function (m, s, l, c, err) { parent.postMessage({ pv: 'error', message: String(m) + (err && err.stack ? '\n' + String(err.stack).slice(0, 1500) : '') }, '*'); };
   window.addEventListener('unhandledrejection', function (e) { parent.postMessage({ pv: 'error', message: String(e.reason) }, '*'); });
 })();
@@ -152,8 +153,10 @@ export const needsJQuery = (p: Package) => /(^|[^\w.$])(\$|jQuery)\s*[.(]/.test(
 const esc = (s: string) => s.replace(/<\/(script|style)/gi, '<\\/$1');
 
 /** The frame's whole document. */
-export function frameDocument(p: Package, guid: string, palette: string[], extra = ''): string {
-  const csp = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+export function frameDocument(p: Package, guid: string, palette: string[], extra = '', imageHosts: string[] = []): string {
+  // Pictures from the web only from the hosts allowed; the frame says which ones it was refused.
+  const img = ['data:', 'blob:', ...imageHosts.map(x => `https://${x}`)].join(' ');
+  const csp = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src ${img}; font-src data:; media-src data: blob:`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;height:100%;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;font-size:12px;background:transparent}#v{position:absolute;inset:0}${esc(p.css)}</style></head><body><div id="v"></div>`
     + `<script>window.__palette=${JSON.stringify(palette)};window.__guid=${JSON.stringify(guid)};${esc(HOST)}</script>${extra ? `<script>${esc(extra)}</script>` : ''}<script>${esc(p.js)}</script><script>${esc(BOOT)}</script></body></html>`;
 }

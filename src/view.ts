@@ -3,6 +3,7 @@ import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type RefLine, type ChartData, type Dot, type Series } from './charts.js';
 import { readPbix, type PbixFile } from './file.js';
 import { drawMap, geographyOf } from './map.js';
+import { geocode, GEOCODER_HOST } from './places.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
 import { fieldOf, lit, slicerFilter, type Bookmark, type FieldExpr, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
@@ -55,6 +56,11 @@ class View {
   private file!: PbixFile;
   private binding?: Binding;
   private roleChoice?: string;
+  /** What the person allowed to come from the web: picture hosts, and place lookups. */
+  private allowed = { images: new Set<string>(), places: false };
+  /** Picture hosts met on the page, asked about together. */
+  private imageHosts = new Set<string>();
+  private redrawPage?: () => void;
   private readonly urls = new Map<string, string>();
   private picks: Picks = new Map();
   private body = h('div', { class: 'pv-body' });
@@ -132,6 +138,7 @@ class View {
       this.drawPage(pages[i], stage);
     };
     this.goTo = pick;
+    this.redrawPage = () => this.drawPage(pages[this.page], stage);
     // Tooltip pages are shown on hover only.
     pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', hidden: p.kind === 'tooltip', onclick: () => { this.mark = undefined; pick(i); } }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
     const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? this.s.fromReport : this.file.modelError ?? this.s.noModel;
@@ -319,6 +326,27 @@ class View {
     this.pageSeen = b.page ?? this.pageSeen;
     this.goTo(i >= 0 ? i : this.page);
   }
+  /** Asks before anything comes from the web; hosts allowed once stay allowed while the file is open. */
+  private async askOnline(what: 'images' | 'places', hosts: string[]): Promise<boolean> {
+    const left = what === 'images' ? hosts.filter(x => !this.allowed.images.has(x)) : this.allowed.places ? [] : hosts;
+    if (!left.length) return true;
+    const ok = this.o.allowOnline ? await this.o.allowOnline(what, left) : confirm(fill(what === 'images' ? this.s.askImages : this.s.askPlaces, { hosts: left.join(', ') }));
+    if (ok) { if (what === 'images') for (const x of left) this.allowed.images.add(x); else this.allowed.places = true; }
+    return ok;
+  }
+  /** A message with a button that asks, then goes online. */
+  private onlineNote(text: string, label: string, go: () => void): HTMLElement {
+    return h('div', { class: 'pv-online' }, h('span', {}, text), ' ', h('button', { type: 'button', class: 'pv-btn', onclick: go }, label));
+  }
+  /** A picture on the web: shown when its host is allowed, else a button that asks for all on the page. */
+  private webImage(url: string, cls: string): HTMLElement {
+    let host = '';
+    try { host = new URL(url).host; } catch { return h('span', {}, url); }
+    if (this.allowed.images.has(host)) return h('img', { src: url, class: cls, alt: '', referrerpolicy: 'no-referrer', loading: 'lazy' });
+    this.imageHosts.add(host);
+    return h('button', { type: 'button', class: 'pv-link pv-webimg', title: fill(this.s.webPictures, { hosts: host }), onclick: async () => { if (await this.askOnline('images', [...this.imageHosts])) this.redrawPage?.(); } }, '🖼');
+  }
+
   private async openUrl(url: string) {
     if (!/^https?:\/\//i.test(url)) return;
     const ok = this.o.allowOnline ? await this.o.allowOnline('link', [new URL(url).host]) : confirm(fill(this.s.openLink, { url }));
@@ -353,8 +381,9 @@ class View {
     }
     if (v.type === 'image') {
       const u = v.objects?.general?.[0]?.properties?.imageUrl?.expr, name = u?.ResourcePackageItem?.ItemName;
-      const url = name && this.image(name);
+      const url = name && this.image(name), web = lit(u);
       if (url) box.append(h('img', { src: url, class: 'pv-img', alt: String(u.ResourcePackageItem.PackageName === 'RegisteredResources' ? '' : name) }));
+      else if (typeof web === 'string' && /^https:\/\//i.test(web)) box.append(this.webImage(web, 'pv-img'));
       return;
     }
     if (v.type === 'shape' || v.type === 'basicShape') {
@@ -488,7 +517,21 @@ class View {
       try {
         const geo = await geographyOf(places);
         if (!geo && !hasPoints) {
-          holder.append(h('p', { class: 'pv-small' }, this.s.noPlaces));
+          // Looked up online once allowed; until then, a message with a button that asks.
+          const place = async () => {
+            holder.replaceChildren(h('p', { class: 'pv-small' }, fill(this.s.placing, { n: Math.min(50, places.length) })));
+            try {
+              const at = await geocode(places, undefined, 50, this.placeContext(pi >= 0 ? d.groups[pi].ref : undefined, ctx));
+              for (const s of spots) { const ll = s.place ? at.get(s.place) : undefined; if (ll) { s.lat = ll[0]; s.lon = ll[1]; } }
+              const missing = places.filter(x => at.get(x) === null);
+              const svg = await drawMap(spots.filter(s => s.lat != null), { w, h: ht - (missing.length ? 20 : 0), filled: false, colors: this.colors(), geo: null });
+              if (!this.alive) return;
+              holder.replaceChildren(svg);
+              if (missing.length) holder.append(h('p', { class: 'pv-small' }, fill(this.s.notFound, { list: missing.slice(0, 8).join(', ') + (missing.length > 8 ? '…' : '') })));
+            } catch (e) { holder.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(this.s.placeFailed, { why: (e as Error).message }))); }
+          };
+          if (this.allowed.places) { void place(); return; }
+          holder.append(this.onlineNote(this.s.noPlaces, fill(this.s.placeOnline, { host: GEOCODER_HOST }), async () => { if (await this.askOnline('places', [GEOCODER_HOST])) void place(); }));
           const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); holder.append(this.grid(d, [])); } }, this.s.showData);
           holder.append(open);
           return;
@@ -498,6 +541,23 @@ class View {
       } catch (e) { holder.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
     })();
     return { missed: d.missed, cut: d.truncated };
+  }
+
+  /** For each place, the state and country beside it in its table, when the model marks such columns. */
+  private placeContext(ref: ColumnRef | undefined, ctx: Ctx): Map<string, string> {
+    const b = this.binding!, out = new Map<string, string>();
+    if (!ref) return out;
+    const t = this.file.model?.tables.find(x => x.name === ref.table);
+    const own = t?.columns.find(c => c.name === ref.column)?.category;
+    const wider = [...(own === 'PostalCode' ? ['City'] : []), 'StateOrProvince', 'Country'].flatMap(cat => t?.columns.filter(c => c.category === cat && c.name !== ref.column).slice(0, 1) ?? []);
+    if (!wider.length) return out;
+    try {
+      for (const r of b.engine.query([ref, ...wider.map(c => ({ table: ref.table, column: c.name }))], [], ctx, { max: 2000 }).rows) {
+        const k = show(r[0]);
+        if (!out.has(k)) out.set(k, r.slice(1).filter(x => x !== null && x !== '').map(x => show(x)).join(', '));
+      }
+    } catch { /* no context */ }
+    return out;
   }
 
   /** A custom visual's own code, in a sealed frame. */
@@ -523,12 +583,28 @@ class View {
     const frame = h('iframe', { class: 'pv-frame', sandbox: 'allow-scripts', title: p.name, referrerpolicy: 'no-referrer' }) as HTMLIFrameElement;
     frame.style.width = `${w}px`;
     frame.style.height = `${ht}px`;
-    let settled = false;
+    let settled = false, note: HTMLElement | undefined, extra = '';
+    const blocked = new Set<string>();
     const listen = (e: MessageEvent) => {
       if (e.source !== frame.contentWindow || !e.data?.pv) return;
       if (e.data.pv === 'ready') frame.contentWindow!.postMessage({ pv: 'data', dataView: view }, '*');
       else if (e.data.pv === 'ok') settled = true;
       else if (e.data.pv === 'error' && !settled) { settled = true; console.warn(`Custom visual ${p.name}: ${e.data.message}`); window.removeEventListener('message', listen); fallback(this.s.customFailed); }
+      else if (e.data.pv === 'link') void this.openUrl(String(e.data.url));
+      else if (e.data.pv === 'blocked') {
+        let host = '';
+        try { host = new URL(String(e.data.url)).host; } catch { return; }
+        if (this.allowed.images.has(host) || blocked.has(host)) return;
+        blocked.add(host);
+        note?.remove();
+        note = this.onlineNote(fill(this.s.webPictures, { hosts: [...blocked].join(', ') }), this.s.loadPictures, async () => {
+          if (!(await this.askOnline('images', [...blocked]))) return;
+          // Every visual on the page may use the same sites.
+          this.redrawPage?.();
+        });
+        note.classList.add('pv-online-over');
+        box.append(note);
+      }
       else if (e.data.pv === 'select') {
         // A click in the visual filters the page by its first category.
         const cat = fields.find(f => !f.measure), ref = cat && proj.flatMap(([, l]) => l).map(x => b.columnOf(x.field)).find(x => x);
@@ -543,8 +619,8 @@ class View {
     this.frames.push(() => window.removeEventListener('message', listen));
     box.append(frame);
     void (async () => {
-      const extra = (needsJQuery(p) ? (await import('./vendor/jquery.js')).default : '') + '\n' + (needsLodash(p) ? (await import('./vendor/lodash.js')).default : '');
-      if (this.alive) frame.srcdoc = frameDocument(p, v.type, this.colors(), extra);
+      extra = (needsJQuery(p) ? (await import('./vendor/jquery.js')).default : '') + '\n' + (needsLodash(p) ? (await import('./vendor/lodash.js')).default : '');
+      if (this.alive) frame.srcdoc = frameDocument(p, v.type, this.colors(), extra, [...this.allowed.images]);
     })();
     return { missed: d.missed, cut: d.truncated };
   }
@@ -1204,6 +1280,7 @@ class View {
 
   private cell(x: Value, f?: string) {
     // A picture written into the value itself (stars, sparklines); pictures on the web are not fetched.
+    if (typeof x === 'string' && /^https:\/\/\S+\.(png|jpe?g|gif|webp|svg|bmp)(\?\S*)?$/i.test(x)) return h('td', {}, this.webImage(x, 'pv-cellimg'));
     if (typeof x === 'string' && /^data:image\/(svg\+xml|png|jpeg|gif|webp)[;,]/i.test(x)) return h('td', {}, h('img', { src: /^data:image\/svg\+xml;utf8,/i.test(x) ? `data:image/svg+xml,${encodeURIComponent(x.slice(x.indexOf(',') + 1))}` : x, alt: '', class: 'pv-cellimg' }));
     return h('td', typeof x === 'number' ? { class: 'pv-num' } : {}, show(x, f));
   }
