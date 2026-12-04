@@ -114,7 +114,7 @@ class View {
       this.drawPage(pages[i], stage);
     };
     pages.forEach((p, i) => list.append(h('button', { type: 'button', class: 'pv-page', onclick: () => pick(i) }, p.title + (p.hidden ? ` (${this.s.hiddenPage})` : ''))));
-    const note = this.file.model ? this.s.fromReport : this.file.modelError ?? this.s.noModel;
+    const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? this.s.fromReport : this.file.modelError ?? this.s.noModel;
     this.body.append(list, h('p', { class: 'pv-note' }, note), stage);
     pick(this.page);
     let width = stage.clientWidth;
