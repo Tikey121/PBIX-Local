@@ -8,7 +8,7 @@ import { drawMap, geographyOf } from './map.js';
 import { geocode, GEOCODER_HOST, MOST_PLACES } from './places.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
-import { fieldOf, lit, slicerFilter, type Bookmark, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
+import { fieldOf, lit, paintOf, slicerFilter, type Bookmark, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
 import type { PbixTable } from './model.js';
 import { forecast } from './forecast.js';
 import { askModel } from './qna.js';
@@ -29,7 +29,12 @@ export interface PbixViewOptions {
   /** Shows a full screen button that calls this; the host then reports the state with setReadingMode. */
   onFullscreen?: () => void;
 }
-export interface PbixViewHandle { destroy(): void; setReadingMode(on: boolean): void }
+export interface PbixViewHandle {
+  destroy(): void;
+  setReadingMode(on: boolean): void;
+  /** For a host's back button: closes the open menu or focused visual; false when nothing was open. */
+  back(): boolean;
+}
 
 type Attr = Record<string, string | number | boolean | ((e: any) => void) | undefined>;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, a: Attr = {}, ...kids: (Node | string | null | undefined)[]): HTMLElementTagNameMap[K] {
@@ -81,6 +86,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
     openFile(input.bytes, options.worker).then(r => { if (gone) r.worker?.terminate(); else view.open(r.file, r.worker); }).catch(e => { if (!gone) root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, `${s.cannotOpen} ${(e as Error).message}`)); });
   }, 30);
   return {
+    back: () => view.closeLayer(),
     setReadingMode(on: boolean) {
       const b = view.fullBtn;
       if (!b) return;
@@ -265,6 +271,13 @@ class View {
     this.observer = new ResizeObserver(() => { fit(); if (Math.abs(stage.clientWidth - width) > 4) { width = stage.clientWidth; this.drawPage(pages[this.page], stage); } });
     this.observer.observe(stage);
     this.observer.observe(list);
+  }
+
+  /** Closes the page menu or the focused visual, whichever is open. */
+  closeLayer(): boolean {
+    if (this.menu) { this.menu(); return true; }
+    if (this.unfocus) { this.unfocus(); return true; }
+    return false;
   }
 
   /** One visual over the whole report area, as Power BI's focus mode. */
@@ -453,7 +466,7 @@ class View {
       const cx = k.x + k.v.w / 2, cy = k.y + k.v.h / 2;
       const s0 = shapes.filter(o => o.z < k.z && cx >= o.x && cx <= o.x + o.v.w && cy >= o.y && cy <= o.y + o.v.h).sort((a, b) => b.z - a.z)[0];
       const f = s0?.v.objects?.fill?.find((x: Json) => x.properties?.show);
-      return s0 && !(f && lit(f.properties.show) === false) ? hex(s0.v.objects?.fill) : undefined;
+      return s0 && (backOf(s0.v, this.colors()) ?? (!(f && lit(f.properties.show) === false) ? hex(s0.v.objects?.fill, this.colors()) : undefined));
     };
     if (narrow) list = list.filter(k => !/^(shape|basicShape|image)$/.test(k.v.type));
     const top = h('div', { class: 'pv-reset' });
@@ -475,7 +488,7 @@ class View {
       if (narrow) { w = width - 18; ht = Math.max(/card|kpi/i.test(v.type) ? 80 : /slicer/i.test(v.type) ? 160 : 240, Math.min(360, (v.h / Math.max(1, v.w)) * w)); if (plain) ht = 0; } else box.style.cssText = `left:${x * scale}px;top:${y * scale}px;`;
       box.style.width = `${w}px`;
       if (ht) box.style.height = `${ht}px`;
-      const bg = lit(v.container?.background?.[0]?.properties?.color?.solid?.color), on = lit(v.container?.background?.[0]?.properties?.show);
+      const bg = paintOf(v.container?.background?.[0]?.properties?.color, this.colors()), on = lit(v.container?.background?.[0]?.properties?.show);
       if (!plain && (p.background || on === false)) box.classList.add('pv-flat');
       if (typeof bg === 'string' && on !== false && /^#[0-9a-f]{6}$/i.test(bg)) { box.style.background = bg; box.style.color = dark(bg) ? '#fff' : '#222'; }
       else if (narrow && plain && v.type !== 'image') { const c = under(k); if (c) { box.style.background = c; box.style.padding = '4px 8px'; box.style.borderRadius = '3px'; } }
@@ -622,6 +635,12 @@ class View {
       const row = h('div', { class: 'pv-navrow' }), pages = this.file.report!.pages;
       const lay = v.objects?.layout?.[0]?.properties ?? {}, orient = String(lit(lay.orientation) ?? ''), tabs = /tab/i.test(String(lit(v.objects?.shape?.[0]?.properties?.tileShape) ?? ''));
       if (tabs) row.classList.add('pv-navtabs');
+      // The navigator's own colours, for its buttons and the selected one.
+      const pal = this.colors(), pick = (obj: string, prop: string, sel: string) => paintOf(v.objects?.[obj]?.find((o: Json) => (o.selector?.id ?? 'default') === sel && o.properties?.[prop])?.properties?.[prop], pal);
+      const nb = pick('fill', 'fillColor', 'default'), ns = pick('fill', 'fillColor', 'selected');
+      const nf = pick('text', 'fontColor', 'default') ?? (nb ? (dark(nb) ? '#fff' : '#222') : undefined), nsf = pick('text', 'fontColor', 'selected') ?? (ns ? (dark(ns) ? '#fff' : '#222') : undefined);
+      const lines = v.objects?.outline?.find((o: Json) => !o.selector && o.properties?.show), nl = lines && lit(lines.properties.show) === false ? 'transparent' : pick('outline', 'lineColor', 'default');
+      for (const [k, c] of [['--nv-bg', nb], ['--nv-sel', ns], ['--nv-fg', nf], ['--nv-selfg', nsf], ['--nv-line', nl]] as const) if (c) row.style.setProperty(k, c);
       const group = String(lit(v.objects?.bookmarks?.[0]?.properties?.bookmarkGroup) ?? '');
       const objs: any[] = v.objects?.pages ?? [], base = objs.find(o => !o.selector?.id)?.properties ?? {};
       const own = new Map<string, unknown>(objs.filter(o => o.selector?.id && o.properties?.showPage !== undefined).map(o => [o.selector.id, lit(o.properties.showPage)]));
@@ -664,7 +683,7 @@ class View {
       return;
     }
     if (v.type === 'shape' || v.type === 'basicShape') {
-      const c = hex(v.objects?.fill) ?? hex(v.objects?.line);
+      const c = hex(v.objects?.fill, this.colors()) ?? hex(v.objects?.line, this.colors());
       const f = v.objects?.fill?.find((x: Json) => x.properties?.show), off = f && lit(f.properties.show) === false;
       if (c && !off) { box.style.background = c; box.classList.add('pv-shape'); }
       const t = textOf(v);
@@ -1811,12 +1830,19 @@ const AXIS: Record<string, AxisKind> = {
   lineStackedColumnComboChart: { stack: 'stacked', line: 'second' }, lineClusteredColumnComboChart: { stack: 'none', line: 'second' },
 };
 
-function hex(list: Json): string | undefined {
+function hex(list: Json, palette: string[]): string | undefined {
   for (const o of list ?? []) {
-    const p = o.properties ?? {}, v = lit((p.fillColor ?? p.lineColor ?? p.color)?.solid?.color);
-    if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) return v;
+    const p = o.properties ?? {}, v = paintOf(p.fillColor ?? p.lineColor ?? p.color, palette);
+    if (v && /^#[0-9a-f]{6}$/i.test(v)) return v;
   }
   return undefined;
+}
+/** The colour a visual's own background shows, if it shows one. */
+function backOf(v: Visual, palette: string[]): string | undefined {
+  const b = v.container?.background?.[0]?.properties;
+  if (!b || lit(b.show) === false) return undefined;
+  const c = paintOf(b.color, palette);
+  return c && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined;
 }
 function textOf(v: Visual): string | undefined {
   for (const o of v.objects?.text ?? []) { const t = lit(o.properties?.text); if (typeof t === 'string' && t.trim()) return t; }

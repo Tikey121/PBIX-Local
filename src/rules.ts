@@ -1,6 +1,6 @@
 // Formatting rules: colours by gradient or by condition, data bars, icons, values picked by a formula.
 import { compare, DateTime, type Value } from 'daxlang';
-import { fieldOf, lit, literal, type FieldExpr, type Json } from './report.js';
+import { fieldOf, lit, literal, themeColor, type FieldExpr, type Json } from './report.js';
 
 /** An expression a rule reads, as the formula that works it out per row. */
 export interface Input { key: string; field: FieldExpr; ref?: string }
@@ -42,10 +42,7 @@ export function colorOf(c: Json, look: Lookup, palette: string[]): string | unde
   const e = c?.solid?.color?.expr ?? c?.solid?.color ?? c?.expr ?? c;
   if (!e) return undefined;
   if (e.Literal) { const v = lit({ Literal: e.Literal }); return typeof v === 'string' ? hex(v, palette) : undefined; }
-  if (e.ThemeDataColor) {
-    const base = palette[e.ThemeDataColor.ColorId % palette.length], pc = Number(e.ThemeDataColor.Percent ?? 0);
-    return pc && /^#[0-9a-f]{6}$/i.test(base) ? mix(base, pc > 0 ? '#ffffff' : '#000000', Math.abs(pc)) : base;
-  }
+  if (e.ThemeDataColor) return themeColor(e.ThemeDataColor, palette);
   if (e.FillRule) {
     const got = look(e.FillRule.Input), r = e.FillRule.FillRule ?? {};
     const g = r.linearGradient2 ?? r.linearGradient3;

@@ -44,7 +44,7 @@ export interface Bookmark {
   /** What slicers have chosen, by visual id. */
   slicers: Map<string, Json>;
 }
-export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string; kind: 'page' | 'tooltip' | 'drillthrough'; /** Fields a drillthrough page takes from the page it is reached from. */ drill: FieldExpr[] }
+export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string; /** The page colour as written (literal or theme colour). */ paint?: Json; kind: 'page' | 'tooltip' | 'drillthrough'; /** Fields a drillthrough page takes from the page it is reached from. */ drill: FieldExpr[] }
 export interface Report { bookmarks: Bookmark[]; pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array>; /** Custom visual packages by visual type. */ custom: Map<string, Uint8Array> }
 
 const parseJson = (v: unknown): Json => { if (typeof v !== 'string') return v ?? undefined; try { return JSON.parse(v); } catch { return undefined; } };
@@ -146,6 +146,7 @@ export function readReport(files: Map<string, Uint8Array>): Report | undefined {
   const own = themes.find(k => /RegisteredResources/i.test(k)) ?? themes[0];
   if (own) { const t = parseJson(decodeText(files.get(own)!)); if (Array.isArray(t?.dataColors)) theme.push(...t.dataColors.filter((c: Json) => typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c))); }
   report.theme = theme;
+  for (const p of report.pages) p.background = paintOf(p.paint, theme);
   return report;
 }
 
@@ -157,7 +158,7 @@ function fromLayout(j: Json): Report | undefined {
       const cfg = parseJson(s.config) ?? {};
       return {
         name: s.name ?? '', title: s.displayName ?? s.name ?? '', w: s.width ?? 1280, h: s.height ?? 720,
-        hidden: cfg.visibility === 1, filters: filtersOf(s.filters), background: pageColor(cfg.objects),
+        hidden: cfg.visibility === 1, filters: filtersOf(s.filters), paint: pageColor(cfg.objects),
         // Tooltip pages are type 1; drillthrough pages keep their fields as filters made that way.
         kind: cfg.type === 1 ? 'tooltip' as const : (parseJson(s.filters) ?? []).some((f: Json) => f?.howCreated === 5) ? 'drillthrough' as const : 'page' as const,
         drill: (parseJson(s.filters) ?? []).filter((f: Json) => f?.howCreated === 5).map((f: Json) => fieldOf(f.expression)),
@@ -233,10 +234,25 @@ function definitionBookmarks(files: Map<string, Uint8Array>, read: (p: string) =
   return bookmarksOf(meta?.items ? tree(meta.items) : [...all.values()]);
 }
 
-function pageColor(o: Json): string | undefined {
-  const c = lit(o?.background?.[0]?.properties?.color?.solid?.color);
-  return typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c) ? c : undefined;
+/** A theme colour: slots 0 and 1 are the page and text colours, then the theme's data colours; Percent lightens or darkens. */
+export function themeColor(t: Json, palette: string[]): string | undefined {
+  const id = Number(t?.ColorId ?? 0), pc = Number(t?.Percent ?? 0);
+  const base = id === 0 ? '#ffffff' : id === 1 ? '#252423' : palette.length ? palette[(id - 2) % palette.length] : undefined;
+  if (!base || !pc || !/^#[0-9a-f]{6}$/i.test(base)) return base;
+  const to = pc > 0 ? 255 : 0, k = Math.min(1, Math.abs(pc));
+  return `#${[1, 3, 5].map(i => { const v = parseInt(base.slice(i, i + 2), 16); return Math.round(v + (to - v) * k).toString(16).padStart(2, '0'); }).join('')}`;
 }
+
+/** A plain colour (literal or theme), as shapes, backgrounds and buttons use. */
+export function paintOf(c: Json, palette: string[]): string | undefined {
+  const e = c?.solid?.color?.expr ?? c?.solid?.color ?? c?.expr ?? c;
+  if (e?.ThemeDataColor) return themeColor(e.ThemeDataColor, palette);
+  const v = e?.Literal ? lit({ Literal: e.Literal }) : undefined;
+  return typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v) ? v : undefined;
+}
+
+/** The page colour as written: a theme colour is worked out once the theme is read. */
+function pageColor(o: Json): Json { return o?.background?.[0]?.properties?.color; }
 
 function fromDefinition(files: Map<string, Uint8Array>): Report {
   const read = (p: string): Json => { const b = files.get(p); return b ? parseJson(decodeText(b).replace(/^\ufeff/, '')) : undefined; };
@@ -268,7 +284,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
         });
       }
       const binding = p.pageBinding, kind = p.type === 'Tooltip' || binding?.type === 'Tooltip' ? 'tooltip' as const : binding?.type === 'Drillthrough' || p.type === 'Drillthrough' ? 'drillthrough' as const : 'page' as const;
-      return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), background: pageColor(p.objects), visuals, kind, drill: kind === 'drillthrough' ? (binding?.parameters ?? []).map((x: Json) => fieldOf(x.fieldExpr)) : [] };
+      return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), paint: pageColor(p.objects), visuals, kind, drill: kind === 'drillthrough' ? (binding?.parameters ?? []).map((x: Json) => fieldOf(x.fieldExpr)) : [] };
     }),
   };
 }

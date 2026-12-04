@@ -1,7 +1,7 @@
 // Custom visuals: their own code, run in a sealed frame (no network, no access to the page),
 // fed with a data view built here, as Power BI's visual host would.
 import { DateTime, type Value } from 'daxlang';
-import { decodeText, lit, type Json } from './report.js';
+import { decodeText, lit, themeColor, type Json } from './report.js';
 
 export interface Package { name: string; js: string; css: string; capabilities: Json; apiVersion?: string; r: boolean }
 
@@ -22,7 +22,7 @@ export function plainObjects(o: Json, palette: string[]): Json {
     const props = list?.[0]?.properties ?? {}, p: Json = {};
     for (const [k, v] of Object.entries<Json>(props)) {
       const c = v?.solid?.color;
-      if (c) { const t = c.expr?.ThemeDataColor, x = t ? palette[t.ColorId % palette.length] : lit(c); p[k] = { solid: { color: typeof x === 'string' ? x : '#118DFF' } }; continue; }
+      if (c) { const t = c.expr?.ThemeDataColor, x = t ? themeColor(t, palette) : lit(c); p[k] = { solid: { color: typeof x === 'string' ? x : '#118DFF' } }; continue; }
       const x = lit(v);
       if (x !== undefined) p[k] = x instanceof Date ? x.toISOString() : x;
     }
