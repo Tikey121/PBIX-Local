@@ -1386,6 +1386,9 @@ class View {
     const table = h('table', { class: 'pv-table pv-matrix' }), head = h('thead'), body = h('tbody');
     if (hasCols) head.append(h('tr', {}, h('th'), ...cols.map(c => h('th', { scope: 'col', colspan: m }, show(c, top.groups[colAt].format) || '(blank)'))));
     if (m > 1 || !hasCols) head.append(h('tr', {}, h('th', { scope: 'col' }, hasCols ? '' : rowFields[0]?.label ?? ''), ...cols.flatMap(() => top.measures.map(x => h('th', { scope: 'col', title: x.error && fill(this.s.formulaFailed, { why: x.error }) }, x.label + (x.error ? ' !' : ''))))));
+    // Child rows of each opened row; closing a row hides its grandchildren too.
+    const under = new WeakMap<Element, { kids: Element[]; btn: Element }>();
+    const showKids = (tr: Element, on: boolean) => { const u = under.get(tr); if (u) for (const n of u.kids) { (n as HTMLElement).hidden = !on; showKids(n, on && under.get(n)?.btn.getAttribute('aria-expanded') === 'true'); } };
     const addRows = (d: Data, depth: number, before: Node | null, path: Value[]) => {
       const gi = depth, kk = d.groups.length, ci = hasCols ? kk - 1 : -1, rows = new Map<string, { v: Value; cells: Map<string, Value[]> }>();
       const refs = d.measures.map(x => vals.find(p => p.label === x.label)?.ref ?? ''), paint = this.painter(rules, d, (d as Data & { extra: Record<string, number> }).extra ?? {}, ref => { const i = refs.indexOf(ref); return i < 0 ? -1 : kk + i; });
@@ -1404,11 +1407,13 @@ class View {
             btn.textContent = open ? '−' : '+';
             if (!kids) {
               const at = tr.nextSibling, c = [...path, x.v].reduce<Ctx>((cc, val, i) => b.engine.context([{ ...b.columnOf(rowFields[i].field)!, values: [val] }], cc), ctx);
-              this.away(() => load(depth + 2, c)).then(d => addRows(d, depth + 1, at, [...path, x.v]), e => body.insertBefore(h('tr', {}, h('td', { class: 'pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))), at));
               kids = [];
-              for (let n = tr.nextElementSibling; n && n !== at; n = n.nextElementSibling) kids.push(n);
+              // The rows come from the worker: note them once in, shown or not as the button says by then.
+              const took = () => { for (let n = tr.nextElementSibling; n && n !== at; n = n.nextElementSibling) kids!.push(n); under.set(tr, { kids: kids!, btn }); showKids(tr, btn.getAttribute('aria-expanded') === 'true'); };
+              this.away(() => load(depth + 2, c)).then(d => addRows(d, depth + 1, at, [...path, x.v]), e => body.insertBefore(h('tr', {}, h('td', { class: 'pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))), at)).then(took);
+              return;
             }
-            for (const n of kids) (n as HTMLElement).hidden = !open;
+            showKids(tr, open);
           } }, '+');
           th.append(btn);
         }
