@@ -125,12 +125,13 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
   let t2: number[] = [], rw = 8;
   if (seconds.length) { const [p, q] = span(seconds, false); t2 = ticks(p, q, t.length - 1); rw = Math.max(...t2.map(k => textW(short(k, seconds[0].format)))) + 10; }
   const x0 = lw, x1 = c.w - rw, band = (x1 - x0) / Math.max(1, n), longest = Math.max(0, ...c.labels.map(l => textW(l)));
-  const slant = longest > band * 0.95, axis = slant ? Math.min(c.h * 0.3, longest * 0.71 + 14, 90) : 18;
+  const slant = longest > band * 0.95 && band >= 13, axis = slant ? Math.min(c.h * 0.3, longest * 0.71 + 14, 90) : 18;
   const y0 = c.h - axis, Y = (v: number) => y0 - ((v - a) / (z - a || 1)) * (y0 - top - 6);
   const Y2 = (v: number) => y0 - ((v - t2[0]) / (t2.at(-1)! - t2[0] || 1)) * (y0 - top - 6);
   for (const k of t) root.append(svg('line', { x1: x0, x2: x1, y1: Y(k), y2: Y(k), class: 'pv-grid' }), svg('text', { x: x0 - 5, y: Y(k) + 4, class: 'pv-t pv-dim', 'text-anchor': 'end' }, short(k, fmt)));
   for (const k of t2) root.append(svg('text', { x: x1 + 5, y: Y2(k) + 4, class: 'pv-t pv-dim' }, short(k, seconds[0].format)));
-  const every = Math.max(1, Math.ceil((slant ? 14 : longest + 8) / band));
+  // Too many to slant: every few labels, flat.
+  const every = Math.max(1, Math.ceil((slant ? 14 : longest + 12) / band));
   c.labels.forEach((l, i) => {
     const cx = x0 + band * (i + 0.5);
     if (i % every === 0) root.append(slant
@@ -240,6 +241,25 @@ export function scatter(dots: Dot[], w: number, h: number, fx?: string, fy?: str
   for (const k of tx) root.append(svg('text', { x: X(k), y: h - 5, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, short(k, fx)));
   const big = Math.max(...dots.map(d => Math.abs(d.size ?? 0))), rad = (d: Dot) => (d.size === null || !big ? 5 : 3 + Math.sqrt(Math.abs(d.size) / big) * Math.min(w, h) * 0.06);
   for (const d of [...dots].sort((p, q) => rad(q) - rad(p))) root.append(svg('circle', { cx: X(d.x), cy: Y(d.y), r: rad(d), fill: d.color, 'fill-opacity': 0.75, class: 'pv-slice' }, tip(d.tip)));
+  return root;
+}
+
+/** Steps up and down from zero, then the total. */
+export function waterfall(labels: string[], deltas: number[], w: number, h: number, total: string, f?: string): SVGElement {
+  const steps: { l: string; from: number; to: number; kind: 'up' | 'down' | 'total' }[] = [];
+  let at = 0;
+  labels.forEach((l, i) => { const d = deltas[i] ?? 0; steps.push({ l, from: at, to: at + d, kind: d >= 0 ? 'up' : 'down' }); at += d; });
+  steps.push({ l: total, from: 0, to: at, kind: 'total' });
+  const lo = Math.min(0, ...steps.map(s => Math.min(s.from, s.to))), hi = Math.max(0, ...steps.map(s => Math.max(s.from, s.to)));
+  const root = svg('svg', { viewBox: `0 0 ${w} ${h}`, width: w, height: h, role: 'img', class: 'pv-svg' }), t = ticks(lo, hi, Math.max(2, Math.floor(h / 45)));
+  const lw = Math.max(...t.map(k => textW(short(k, f)))) + 10, y0 = h - 18, band = (w - lw - 6) / steps.length, Y = (v: number) => y0 - ((v - t[0]) / (t.at(-1)! - t[0] || 1)) * (y0 - 10);
+  for (const k of t) root.append(svg('line', { x1: lw, x2: w - 6, y1: Y(k), y2: Y(k), class: 'pv-grid' }), svg('text', { x: lw - 5, y: Y(k) + 4, class: 'pv-t pv-dim', 'text-anchor': 'end' }, short(k, f)));
+  const every = Math.max(1, Math.ceil((Math.max(...steps.map(s => textW(s.l))) + 8) / band));
+  steps.forEach((s, i) => {
+    const x = lw + band * i, color = s.kind === 'total' ? '#118DFF' : s.kind === 'up' ? '#0b8a4a' : '#d64550';
+    root.append(svg('rect', { x: x + band * 0.15, y: Math.min(Y(s.from), Y(s.to)), width: band * 0.7, height: Math.max(1, Math.abs(Y(s.to) - Y(s.from))), fill: color }, tip(`${s.l}\n${show(s.kind === 'total' ? s.to : s.to - s.from, f)}`)));
+    if (i % every === 0 || s.kind === 'total') { const l = clip(s.l, band * every - 4), half = textW(l) / 2; root.append(svg('text', { x: Math.min(w - half - 2, Math.max(half + 2, x + band / 2)), y: h - 4, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, l)); }
+  });
   return root;
 }
 

@@ -31,6 +31,26 @@ export class Binding {
   }
   col(r: ColumnRef): PbixColumn | undefined { return this.cols.get(pickKey(r).toLowerCase()); }
 
+  private params = new Map<string, number>();
+  /** In a field parameter table, the column holding 'Table'[Field] names; -1 when the table is not one. */
+  paramColumn(table: string): number {
+    let k = this.params.get(table);
+    if (k === undefined) {
+      const t = this.model.tables.find(x => x.name === table);
+      k = t ? t.columns.findIndex(c => { if (c.type !== 'string' || t.rows > 200) return false; const d = c.data().dict; return d.length > 0 && d.every(v => typeof v === 'string' && /^'.+'\[.+\]$/.test(v)); }) : -1;
+      this.params.set(table, k);
+    }
+    return k;
+  }
+  /** The field a name such as 'Sales'[Amount] stands for: a measure, or a column. */
+  fieldNamed(name: string): FieldExpr | undefined {
+    const m = /^'(.+)'\[(.+)\]$/.exec(name);
+    if (!m) return undefined;
+    const table = m[1].replace(/''/g, "'"), field = m[2].replace(/]]/g, ']');
+    if (this.model.measures.some(x => x.name === field)) return { kind: 'measure', table, name: field };
+    return this.col({ table, column: field }) ? { kind: 'column', table, name: field } : undefined;
+  }
+
   /** The column a field groups by, if it does. */
   columnOf(f: FieldExpr): ColumnRef | undefined {
     if (f.kind === 'column') return { table: f.table, column: f.name };
@@ -175,7 +195,8 @@ export class Binding {
     for (const r of by) {
       let list = (v.roles[r] ?? []).filter(p => this.columnOf(p.field));
       if (opts.levels !== undefined) list = list.slice(0, opts.levels);
-      for (const p of list) { const ref = this.columnOf(p.field)!; groups.push({ label: p.label, ref, format: this.col(ref)?.format }); }
+      for (const p of list) { const ref = this.columnOf(p.field)!; const c = this.col(ref);
+        groups.push({ label: p.label, ref, format: c?.format ?? (c?.type === 'int' ? '0' : undefined) }); }
     }
     for (const r of roles) for (const p of v.roles[r] ?? []) {
       const expression = this.expressionOf(p.field);

@@ -15,6 +15,8 @@ export interface Visual {
   hidden: boolean;
   group?: string;
   title?: string;
+  /** The title is switched on (true) or off (false) in the file; unset means the default. */
+  titleShown?: boolean;
   roles: Record<string, Projection[]>;
   sort: { field: FieldExpr; desc: boolean }[];
   filters: Filter[];
@@ -92,9 +94,10 @@ function labelOf(f: FieldExpr, ref: string): string {
     default: return ref;
   }
 }
+const shownOf = (c: Json): boolean | undefined => { const v = lit(c?.title?.[0]?.properties?.show); return typeof v === 'boolean' ? v : undefined; };
 const titleOf = (c: Json): string | undefined => {
   const t = c?.title?.[0]?.properties;
-  if (!t || lit(t.show) === false) return undefined;
+  if (!t) return undefined;
   const v = lit(t.text);
   return typeof v === 'string' ? v : undefined;
 };
@@ -143,7 +146,7 @@ function fromLayout(j: Json): Report | undefined {
             id: c.name ?? String(v.id ?? ''), type: sv?.visualType ?? (c.singleVisualGroup ? 'group' : 'unknown'),
             x: p.x ?? v.x ?? 0, y: p.y ?? v.y ?? 0, w: p.width ?? v.width ?? 0, h: p.height ?? v.height ?? 0, z: p.z ?? v.z ?? 0,
             hidden: sv?.display?.mode === 'hidden' || c.singleVisualGroup?.display?.mode === 'hidden', group: c.parentGroupName,
-            title: titleOf(sv?.vcObjects), roles,
+            title: titleOf(sv?.vcObjects), titleShown: shownOf(sv?.vcObjects), roles,
             sort: (q?.OrderBy ?? []).map((o: Json) => ({ field: fieldOf(o.Expression, from), desc: o.Direction === 2 })),
             filters: filtersOf(v.filters), objects: sv?.objects ?? {}, container: sv?.vcObjects ?? {},
           };
@@ -181,7 +184,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
         visuals.push({
           id: v.name ?? k, type: sv?.visualType ?? (v.visualGroup ? 'group' : 'unknown'),
           x: pos.x ?? 0, y: pos.y ?? 0, w: pos.width ?? 0, h: pos.height ?? 0, z: pos.z ?? 0,
-          hidden: !!v.isHidden, group: v.parentGroupName, title: titleOf(sv?.visualContainerObjects), roles,
+          hidden: !!v.isHidden, group: v.parentGroupName, title: titleOf(sv?.visualContainerObjects), titleShown: shownOf(sv?.visualContainerObjects), roles,
           sort: (sv?.query?.sortDefinition?.sort ?? []).map((s: Json) => ({ field: fieldOf(s.field), desc: s.direction === 'Descending' })),
           filters: filtersOf(v.filterConfig?.filters), objects: sv?.objects ?? {}, container: sv?.visualContainerObjects ?? {},
         });
