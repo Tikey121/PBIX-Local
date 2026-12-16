@@ -5,7 +5,7 @@ import { type PbixFile } from './file.js';
 import { openFile } from './open.js';
 import { Need, Remote } from './remote.js';
 import { drawMap, geographyOf } from './map.js';
-import { geocode, GEOCODER_HOST, MOST_PLACES } from './places.js';
+import { findPlaces, hasPlaces, loadPlaces, PLACES_MB, PLACES_URL } from './gazetteer.js';
 import { dataView, frameDocument, needsJQuery, needsLodash, plainObjects, readPackage, type Field } from './custom.js';
 import { keyInfluencers, type Influence, type Influencers } from './influencers.js';
 import { fieldOf, lit, paintOf, slicerFilter, type Bookmark, type Filter, type Link, type Json, type Page, type Visual } from './report.js';
@@ -22,8 +22,10 @@ export interface PbixViewOptions {
   i18n?: Partial<Strings>;
   /** Save a CSV. Without it the browser downloads the file. */
   onExport?: (name: string, data: Blob) => void;
-  /** Asked before anything leaves the device: a web link, pictures, place lookups. True allows it. */
-  allowOnline?: (what: 'link' | 'images' | 'places', hosts: string[]) => Promise<boolean>;
+  /** Asked before going online: a web link, pictures, the list of places (one download of sizeMb, nothing sent). True allows it. */
+  allowOnline?: (what: 'link' | 'images' | 'places', hosts: string[], sizeMb?: number) => Promise<boolean>;
+  /** Where the list of places is downloaded from (PLACES_URL by default). */
+  placesUrl?: string;
   /** Makes the worker that reads the file (pbixview/worker), so the page stays responsive. */
   worker?: () => Worker;
   /** Shows a full screen button that calls this; the host then reports the state with setReadingMode. */
@@ -51,6 +53,9 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, a: Attr = {}, ...kids:
 /** Errors that only mean the worker has yet to answer go on up, to draw again later. */
 const passOn = (e: unknown) => { if (e instanceof Need) throw e; };
 const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ''));
+
+/** The countries the reader's languages point to, for postal codes that fit several. */
+const regions = (langs: (string | undefined)[]) => langs.flatMap(l => { try { return l ? new Intl.Locale(l).maximize().region ?? [] : []; } catch { return []; } });
 
 export function createPbixView(container: HTMLElement, input: { bytes: Uint8Array; filename?: string }, options: PbixViewOptions = {}): PbixViewHandle {
   ensureStyles();
@@ -607,7 +612,7 @@ class View {
   private async askOnline(what: 'images' | 'places', hosts: string[]): Promise<boolean> {
     const left = what === 'images' ? hosts.filter(x => !this.allowed.images.has(x)) : this.allowed.places ? [] : hosts;
     if (!left.length) return true;
-    const ok = this.o.allowOnline ? await this.o.allowOnline(what, left) : confirm(fill(what === 'images' ? this.s.askImages : this.s.askPlaces, { hosts: left.join(', ') }));
+    const ok = this.o.allowOnline ? await this.o.allowOnline(what, left, what === 'places' ? PLACES_MB : undefined) : confirm(fill(what === 'images' ? this.s.askImages : this.s.askPlaces, { hosts: left.join(', '), mb: PLACES_MB }));
     if (ok) { if (what === 'images') for (const x of left) this.allowed.images.add(x); else this.allowed.places = true; }
     return ok;
   }
@@ -813,30 +818,24 @@ class View {
       try {
         const geo = await geographyOf(places);
         if (!geo && !hasPoints) {
-          // Looked up online once allowed; until then, a message with a button that asks.
+          // Placed from the list on the device; until it is there, a message with a button that asks for the download.
+          const url = this.o.placesUrl ?? PLACES_URL;
           const place = async () => {
-            const n = Math.min(MOST_PLACES, places.length), status = h('p', { class: 'pv-small', role: 'status' }, fill(this.s.placing, { done: 0, n }));
-            holder.replaceChildren(status);
+            holder.replaceChildren(h('p', { class: 'pv-small', role: 'status' }, this.s.placing));
             const ref = pi >= 0 ? d.groups[pi].ref : undefined, context = await this.away(() => this.placeContext(ref, ctx));
-            const paint = async (at: Map<string, [number, number] | null>, done: boolean) => {
+            try {
+              const at = findPlaces(await loadPlaces(url), places, context, regions([this.o.language, ...(navigator.languages ?? [])]));
               for (const s of spots) { const ll = s.place ? at.get(s.place) : undefined; if (ll) { s.lat = ll[0]; s.lon = ll[1]; } }
-              const missing = places.filter(x => at.get(x) === null), lines = (missing.length ? 20 : 0) + (done && places.length > n ? 20 : 0) + (done ? 0 : 20);
-              const svg = await drawMap(spots.filter(s => s.lat != null), { w, h: ht - lines, filled: false, colors: this.colors(), geo: null });
+              const missing = places.filter(x => !at.get(x));
+              const svg = await drawMap(spots.filter(s => s.lat != null), { w, h: ht - (missing.length ? 40 : 20), filled: false, colors: this.colors(), geo: null });
               if (!this.alive) return;
               holder.replaceChildren(svg);
-              if (!done) holder.append(status);
               if (missing.length) holder.append(h('p', { class: 'pv-small' }, fill(this.s.notFound, { list: missing.slice(0, 8).join(', ') + (missing.length > 8 ? '…' : '') })));
-              if (done && places.length > n) holder.append(h('p', { class: 'pv-small' }, fill(this.s.placesCut, { n, all: places.length })));
-            };
-            try {
-              // Drawn as places come in, every few seconds.
-              let drawn = Date.now();
-              const at = await geocode(places, (k, sofar) => { status.textContent = fill(this.s.placing, { done: k, n }); if (Date.now() - drawn > 4000) { drawn = Date.now(); void paint(sofar, false); } }, MOST_PLACES, context);
-              await paint(at, true);
+              holder.append(h('p', { class: 'pv-small' }, this.s.placesFrom));
             } catch (e) { holder.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(this.s.placeFailed, { why: (e as Error).message }))); }
           };
-          if (this.allowed.places) { void place(); return; }
-          holder.append(this.onlineNote(this.s.noPlaces, fill(this.s.placeOnline, { host: GEOCODER_HOST }), async () => { if (await this.askOnline('places', [GEOCODER_HOST])) void place(); }));
+          if (this.allowed.places || await hasPlaces(url)) { void place(); return; }
+          holder.append(this.onlineNote(this.s.noPlaces, fill(this.s.placeOnline, { mb: PLACES_MB }), async () => { if (await this.askOnline('places', [new URL(url, location.href).host])) void place(); }));
           const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); holder.append(this.grid(d, [])); } }, this.s.showData);
           holder.append(open);
           return;

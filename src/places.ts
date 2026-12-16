@@ -21,8 +21,8 @@ const STATES = `01 AL Alabama|02 AK Alaska|04 AZ Arizona|05 AR Arkansas|06 CA Ca
 
 export const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9' ,.&()-]/g, '').replace(/\s+/g, ' ').trim();
 
-const countries = new Map<string, string>(Object.entries(ALIASES));
-for (const row of ISO.split('|')) { const [n, a2, a3] = row.split(' '); countries.set(a2.toLowerCase(), n); countries.set(a3.toLowerCase(), n); }
+const countries = new Map<string, string>(Object.entries(ALIASES)), alpha2 = new Map<string, string>();
+for (const row of ISO.split('|')) { const [n, a2, a3] = row.split(' '); countries.set(a2.toLowerCase(), n); countries.set(a3.toLowerCase(), n); alpha2.set(n, a2); }
 const states = new Map<string, string>();
 for (const row of STATES.split('|')) { const [fips, ab, ...name] = row.split(' '); states.set(ab.toLowerCase(), fips); states.set(norm(name.join(' ')), fips); }
 
@@ -35,72 +35,5 @@ export function stateId(v: unknown): string | undefined {
   const k = norm(v.replace(/,\s*(usa|us|united states)$/i, ''));
   return states.get(k);
 }
-
-/** The service used to look places up online, once allowed. */
-export const GEOCODER_HOST = 'nominatim.openstreetmap.org';
-type Spot = [number, number] | null;
-const found = new Map<string, Spot>();
-/** Kept between visits, so a place is looked up once: found places for good, unknown ones for a month. */
-const STORE = 'pbixview-places', MONTH = 30 * 86400e3, KEEP = 5000;
-let saved: Record<string, { v: Spot; t: number }> | undefined;
-function store(): Record<string, { v: Spot; t: number }> {
-  if (saved) return saved;
-  try { saved = JSON.parse(globalThis.localStorage?.getItem(STORE) ?? '{}') ?? {}; } catch { saved = {}; }
-  return saved!;
-}
-function remember(k: string, v: Spot) {
-  found.set(k, v);
-  const all = store();
-  all[k] = { v, t: Date.now() };
-  const keys = Object.keys(all);
-  if (keys.length > KEEP) for (const x of keys.sort((a, b) => all[a]!.t - all[b]!.t).slice(0, keys.length - KEEP)) delete all[x];
-  try { globalThis.localStorage?.setItem(STORE, JSON.stringify(all)); } catch { /* full or not allowed: this visit only */ }
-}
-function known(k: string): Spot | undefined {
-  if (found.has(k)) return found.get(k);
-  const x = store()[k];
-  if (!x || (x.v === null && Date.now() - x.t > MONTH)) return undefined;
-  found.set(k, x.v);
-  return x.v;
-}
-
-// One lookup at a time for the whole page, a second apart, as the service asks; a place asked twice is looked up once.
-let chain: Promise<unknown> = Promise.resolve(), last = 0;
-const asking = new Map<string, Promise<Spot>>();
-function lookup(q: string, k: string): Promise<Spot> {
-  let p = asking.get(k);
-  if (p) return p;
-  p = chain.then(async () => {
-    const hit = known(k);
-    if (hit !== undefined) return hit;
-    const wait = last + 1100 - Date.now();
-    if (wait > 0) await new Promise(r => setTimeout(r, wait));
-    last = Date.now();
-    const res = await fetch(`https://${GEOCODER_HOST}/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`, { referrerPolicy: 'no-referrer', credentials: 'omit' });
-    if (!res.ok) throw new Error(`${GEOCODER_HOST}: ${res.status}`);
-    const one = (await res.json() as { lat: string; lon: string }[])[0], v: Spot = one ? [Number(one.lat), Number(one.lon)] : null;
-    remember(k, v);
-    return v;
-  });
-  chain = p.catch(() => undefined);
-  asking.set(k, p);
-  void p.finally(() => asking.delete(k)).catch(() => undefined);
-  return p;
-}
-
-/** Most places looked up for one map. */
-export const MOST_PLACES = 300;
-/** Places looked up online, at most `most` of them; null when not found. Known ones come from the cache at once. */
-export async function geocode(names: string[], onStep?: (done: number, sofar: Map<string, Spot>) => void, most = MOST_PLACES, context = new Map<string, string>()): Promise<Map<string, Spot>> {
-  const out = new Map<string, Spot>();
-  for (const name of names.slice(0, most)) {
-    // A postal code alone is ambiguous: its state and country go with it when the model has them.
-    const q = context.get(name) ? `${name}, ${context.get(name)}` : name, k = norm(q);
-    const v = known(k);
-    out.set(name, v !== undefined ? v : await lookup(q, k));
-    onStep?.(out.size, out);
-  }
-  return out;
-}
-/** Places already looked up while the page is open. */
-export const geocoded = (name: string) => known(norm(name));
+/** The two letter code of a country, from its name or any of its codes. */
+export function countryCode(v: string): string | undefined { const n = countryId(v); return n && alpha2.get(n); }

@@ -55,8 +55,12 @@ view.destroy();
 ```
 
 Options: `language` (English and French are built in), `i18n` (any string replaced), `worker`,
-`allowOnline` (asked before a web link, a picture or a place lookup leaves the device; without
-it nothing does), `onExport`, `onFullscreen`.
+`allowOnline` (asked before a web link, a picture or the list of places is fetched; without it the
+browser's own question is asked), `placesUrl`, `onExport`, `onFullscreen`.
+
+Towns and postal codes on a map are found on the device, in a list made from
+[GeoNames](https://www.geonames.org/) (CC BY 4.0) by `scripts/places.mjs`. It is downloaded once
+(7 MB, after `allowOnline`) and kept; no name from the file is ever sent.
 
 Without a worker everything runs on the page, which is fine for small files. With one, tables
 over 10,000 rows stay in the worker and the page only draws.
