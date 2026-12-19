@@ -1,3 +1,11 @@
+PBIX Local is a fork of pbixview
+(https://github.com/hikashop-nicolas/pbixview), Copyright (c) 2026 hikashop-nicolas,
+released under the MIT licence. The original upstream licence is preserved in
+licenses/pbixview-LICENSE.txt.
+
+PBIX Local modifications are Copyright (c) 2026 Tikey121 and are released under
+the MIT licence in LICENSE.
+
 src/xpress9.ts is a TypeScript port of the XPress9 decoder, Copyright (c) Microsoft Corporation,
 released under the MIT licence.
 

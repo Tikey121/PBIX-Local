@@ -3,3 +3,14 @@ dist
 *.pbix
 *.pbit
 src/vendor/
+# Local release binaries are attached to GitHub Releases, not committed.
+*.exe
+*.zip
+previous/
+
+# Local capture and diagnostics.
+.app.pid
+.tmp-app.log
+debug-launch.log
+docs/screenshots/*-raw.png
+docs/screenshots/*-print.png
