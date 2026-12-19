@@ -1,5 +1,100 @@
 # PBIX Local
 
+[English](#english) | [Русский](#russian)
+
+<a id="english"></a>
+## English
+
+**PBIX Local is a fork of [hikashop-nicolas/pbixview](https://github.com/hikashop-nicolas/pbixview) and an offline Power BI report viewer for 64-bit Windows.** It opens PBIX files locally without Power BI Desktop, Node.js, a server, or a permanent internet connection.
+
+The idea behind PBIX Local came from strict corporate restrictions on downloading and installing software. A viewer was needed that requires no installation and can save an interactive report as a **local standalone HTML file** — a single file that works without a server or additional components.
+
+![Version 1.2.0-offline](https://img.shields.io/badge/version-1.2.0--offline-d9df45)
+![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
+![MIT license](https://img.shields.io/badge/license-MIT-52796f)
+
+### Features
+
+- Filters, slicers, and cross-filtering between connected visuals.
+- Report pages, drill-down, bookmarks, and tooltips.
+- Data, measures, and DAX formula viewing.
+- Export standard tables (`table` and `tableEx`) to XLSX with active filters applied — up to 1,000,000 rows per export.
+- Save an interactive report as a single standalone HTML file.
+- Russian and English interface languages.
+
+### Screenshots
+
+#### Main window
+
+![PBIX Local main window](docs/screenshots/01-main.png)
+
+#### Sample report
+
+![Store Sales sample report in PBIX Local](docs/screenshots/02-report.png)
+
+*Sample data: [Microsoft Store Sales](https://github.com/microsoft/powerbi-desktop-samples/blob/main/new-power-bi-service-samples/Store%20Sales.pbix), obviEnce ©. The PBIX file is not included in the repository or release.*
+
+#### English interface
+
+![PBIX Local English interface](docs/screenshots/03-english.png)
+
+### Quick start
+
+1. Open the [1.2.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.2.0-offline).
+2. Download `PBIX-Local-1.2.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.2.0-portable.exe`.
+3. Run `PBIX-Local-1.2.0-portable.exe`.
+4. Click **Open file** or drag a PBIX file into the application window.
+
+No installation is required. Windows SmartScreen may display a warning because the EXE is not digitally signed. Run the file only after verifying its checksum and only download it from this release.
+
+#### SHA-256 verification
+
+In PowerShell, run the following command in the folder containing the downloaded files:
+
+```powershell
+Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
+```
+
+Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt).
+
+### Export
+
+#### Excel
+
+On a standard report table, click **Excel**. The XLSX file contains rows with the current slicers and cross-filters applied, supported number and date formats, supported conditional formatting colours, column widths, frozen headers, and an autofilter. The **Filters** worksheet contains report details and active conditions.
+
+Matrices (`pivotTable`) cannot currently be exported with this button.
+
+#### Standalone HTML
+
+Click **Export HTML** to save an interactive report as a single file. The HTML contains the **complete PBIX dataset**: it does not encrypt or anonymise the data. Protect it the same way as the original report.
+
+### Privacy and limitations
+
+- PBIX files are processed on the local device without being uploaded to the cloud.
+- External images, links, and reference data are loaded only after separate permission is granted; an internet connection is required for these resources.
+- DirectQuery, live connection, and files encrypted with a sensitivity label cannot be opened locally.
+- Full compatibility with every custom AppSource visual is not guaranteed.
+- PBIX Local is an independent viewer, not a replacement for Power BI Desktop.
+
+### Release files
+
+| File | Purpose | Size |
+| --- | --- | ---: |
+| `PBIX-Local-1.2.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 124.4 MB |
+| `PBIX-Local-1.2.0-portable.exe` | Portable application only | 123.7 MB |
+
+The release package does not include source code, PBIX files, or test data.
+
+### Licence
+
+PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyright (c) 2026 Tikey121. The original [pbixview](https://github.com/hikashop-nicolas/pbixview) project is also distributed under the MIT licence; its licence is preserved in [licenses/pbixview-LICENSE.txt](licenses/pbixview-LICENSE.txt). Upstream attribution and third-party notices are available in [NOTICE](NOTICE) and the [licenses](licenses/) directory.
+
+---
+
+<a id="russian"></a>
+## Русский
+
 **PBIX Local — форк [hikashop-nicolas/pbixview](https://github.com/hikashop-nicolas/pbixview) и автономный просмотрщик отчётов Power BI для 64-разрядной Windows.** Открывает PBIX локально: без Power BI Desktop, Node.js, сервера и постоянного подключения к интернету.
 
 Идея PBIX Local возникла в условиях жёстких корпоративных ограничений на скачивание и установку программного обеспечения. Понадобился просмотрщик, который не требует установки и позволяет сохранить интерактивный отчёт в **локальный автономный HTML** — одним файлом, без сервера и дополнительных компонентов.
@@ -8,7 +103,7 @@
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![Лицензия MIT](https://img.shields.io/badge/license-MIT-52796f)
 
-## Возможности
+### Возможности
 
 - Фильтры, срезы и перекрёстная фильтрация связанных визуалов.
 - Страницы отчёта, детализация, закладки и всплывающие подсказки.
@@ -17,23 +112,23 @@
 - Сохранение интерактивного отчёта одним автономным HTML-файлом.
 - Русский и английский интерфейс.
 
-## Скриншоты
+### Скриншоты
 
-### Главный экран
+#### Главный экран
 
 ![Главный экран PBIX Local](docs/screenshots/01-main.png)
 
-### Пример открытого отчёта
+#### Пример открытого отчёта
 
 ![Демонстрационный отчёт Store Sales в PBIX Local](docs/screenshots/02-report.png)
 
 *Демонстрационные данные: [Microsoft Store Sales](https://github.com/microsoft/powerbi-desktop-samples/blob/main/new-power-bi-service-samples/Store%20Sales.pbix), obviEnce ©. PBIX-файл не входит в репозиторий и релиз.*
 
-### Английский интерфейс
+#### Английский интерфейс
 
 ![PBIX Local на английском языке](docs/screenshots/03-english.png)
 
-## Быстрый запуск
+### Быстрый запуск
 
 1. Откройте [релиз 1.2.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.2.0-offline).
 2. Скачайте `PBIX-Local-1.2.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.2.0-portable.exe`.
@@ -42,7 +137,7 @@
 
 Установка не требуется. Если Windows SmartScreen покажет предупреждение, это связано с отсутствием цифровой подписи у EXE. Запускайте файл только после проверки его контрольной суммы и только из этого релиза.
 
-### Проверка SHA-256
+#### Проверка SHA-256
 
 В PowerShell выполните в папке с загруженными файлами:
 
@@ -52,19 +147,19 @@ Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
 
 Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt).
 
-## Экспорт
+### Экспорт
 
-### Excel
+#### Excel
 
 На обычной таблице отчёта нажмите **Excel**. В XLSX сохраняются строки с учётом текущих срезов и перекрёстных фильтров, поддерживаемые форматы чисел и дат, цвета условного форматирования, ширина столбцов, закреплённые заголовки и автофильтр. Лист **«Фильтры»** содержит сведения об отчёте и активных условиях.
 
 Матрицы (`pivotTable`) этой кнопкой пока не экспортируются.
 
-### Автономный HTML
+#### Автономный HTML
 
 Нажмите **«Экспорт HTML»**, чтобы сохранить интерактивный отчёт одним файлом. HTML содержит **полный набор данных PBIX**: он не шифрует и не обезличивает данные. Защищайте его так же, как исходный отчёт.
 
-## Приватность и ограничения
+### Приватность и ограничения
 
 - PBIX обрабатывается на локальном устройстве, без загрузки в облако.
 - Внешние изображения, ссылки и справочные данные загружаются только после отдельного разрешения; для них нужен интернет.
@@ -72,7 +167,7 @@ Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
 - Полная совместимость со всеми пользовательскими визуалами AppSource не гарантируется.
 - PBIX Local — независимый просмотрщик, а не замена Power BI Desktop.
 
-## Файлы релиза
+### Файлы релиза
 
 | Файл | Назначение | Размер |
 | --- | --- | ---: |
@@ -81,6 +176,6 @@ Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
 
 Исходный код, PBIX-файлы и тестовые данные в этот пакет не входят.
 
-## Лицензия
+### Лицензия
 
 Изменения PBIX Local распространяются под [MIT](LICENSE), Copyright (c) 2026 Tikey121. Исходный проект [pbixview](https://github.com/hikashop-nicolas/pbixview) также распространяется под MIT; его лицензия сохранена в [licenses/pbixview-LICENSE.txt](licenses/pbixview-LICENSE.txt). Атрибуция upstream и уведомления сторонних компонентов находятся в [NOTICE](NOTICE) и каталоге [licenses](licenses/).
