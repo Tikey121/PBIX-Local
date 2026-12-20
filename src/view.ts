@@ -3,17 +3,17 @@ import { influencePanel } from './influencePanel.js';
 import { embeddedMap, mapSource } from './shapeMap.js';
 import { partChart, type Part } from './partChart.js';
 import { drawKpi, drawGauge } from './indicators.js';
-import { styleSlicer, slicerValue, numberTest, rangeControl, describePeriod, periodLabel } from './slicerVisual.js';
+import { styleSlicer, styleSlicerBody, slicerValue, numberTest, rangeControl, describePeriod, periodLabel } from './slicerVisual.js';
 import { cardExtras, cardValue, legacyCards, modernCards } from './cards.js';
 import { visualHeading } from './visualHeading.js';
 import { narrativeValues } from './narrativeText.js';
-import { drawAction, drawShape, frameStyle, imageFit, pageBackground, plainTitle, presetOf, renderTextbox, reportImage, stateProperties, type DecorOptions } from './decor.js';
-import { matrixColumnLayout, matrixChildKey, alignTableTools, separateTools, tableIcon, tableStyle, tableLayout, sortHeading, dataBar, tableNumber, type TableColumn } from './tableVisual.js';
+import { drawAction, drawShape, frameStyle, imageFit, imagePadding, pageBackground, plainTitle, presetOf, styleNavigator, renderTextbox, reportImage, stateProperties, type DecorOptions } from './decor.js';
+import { tableField, fallbackTableFormat, tableFormat, tableProjection, matrixColumnLayout, matrixChildKey, alignTableTools, separateTools, tableIcon, tableStyle, tableLayout, sortHeading, dataBar, tableNumber, type TableColumn } from './tableVisual.js';
 import { gantt, schedule } from './gantt.js';
 import { connectTree, treeLevels, treeMetrics, type TreeStep } from './decomposition.js';
 import { Ctx, DateTime, DaxError, compare, type Value } from 'daxlang';
 import { Binding, filterParts, pickKey, type ColumnRef, type Data, type Picks } from './bind.js';
-import { chartNumber, linearScale, waterfallSteps } from './axisLayout.js';
+import { calendarAxis, chartNumber, linearScale, waterfallSteps } from './axisLayout.js';
 import { seriesExtent, PALETTE, waterfall, axisChart, scatter, show, toNum, type BarOptions, type RefLine, type ChartData, type Dot, type Series } from './charts.js';
 import { Protected, type PbixFile } from './file.js';
 import { openFile } from './open.js';
@@ -32,6 +32,7 @@ import { beginExport } from './progress.js';
 import { colorOf, gradientOf, gradientTheme, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
+import { multipleChoices } from './multiSelect.js';
 import { Workbook } from './workbook.js';
 import { tableXlsx, sheetName, filterText, color, excelFormat, excelValue, type XlsxFilter } from './xlsx.js';
 
@@ -1080,7 +1081,7 @@ class View {
       const objs: any[] = v.objects?.pages ?? [], base = objs.find(o => !o.selector?.id)?.properties ?? {};
       const own = new Map<string, unknown>(objs.filter(o => o.selector?.id && o.properties?.showPage !== undefined).map(o => [o.selector.id, lit(o.properties.showPage)]));
       const listed = (p: (typeof pages)[number]) => (own.has(p.name) ? own.get(p.name) === true : (p.kind === 'page' || p.kind === 'drillthrough' && lit(base.showDrillthroughPages) !== false) && lit(base.showByDefault) !== false && (!p.hidden || lit(base.showHiddenPages) === true));
-      if (v.type === 'pageNavigator') pages.forEach((p, i) => { if (p.kind !== 'tooltip' && listed(p)) row.append(h('button', { type: 'button', class: 'pv-tile', 'aria-pressed': String(p === page), onclick: () => { this.mark = undefined; this.goTo(i); } }, p.title)); });
+      if (v.type === 'pageNavigator') pages.forEach((p, i) => { if ((p.kind === 'tooltip' ? lit(base.showTooltipPages)===true && own.get(p.name)!==false : listed(p))) row.append(h('button', { type: 'button', class: 'pv-tile', 'aria-pressed': String(p === page), onclick: () => { this.mark = undefined; this.goTo(i); } }, p.title)); });
       else {
         const chosen = String(lit(v.objects?.bookmarks?.[0]?.properties?.selectedBookmark) ?? '');
         for (const b of this.file.report!.bookmarks.filter(x => !group || x.group === group || x.groupId === group || x.name === group)) row.append(h('button', { type: 'button', class: 'pv-tile', title: b.title, 'aria-pressed': String(this.mark ? this.mark === b : b.name === chosen), onclick: () => this.applyMark(b) }, b.title));
@@ -1097,6 +1098,7 @@ class View {
         row.style.width = Math.max(1,Math.floor((v.w - gap*(c-1))/c)*c + gap*(c-1))*scale+'px';
       }
       row.style.gridTemplateColumns = `repeat(${Math.max(1, c)}, minmax(0, 1fr))`;
+      styleNavigator(v,row,this.file.report!,scale,c);
       box.append(row);
       return;
     }
@@ -1119,7 +1121,7 @@ class View {
     }
     if (v.type === 'image') {
       const general = stateProperties(v.objects?.general), picture = stateProperties(v.objects?.image);
-      if (!/^fluent/i.test(this.file.report!.baseTheme ?? '')) box.style.padding=5*scale+'px';
+      box.style.padding=imagePadding(v,this.file.report!,scale);
       const name = reportImage(picture.sourceFile) ?? reportImage(general.imageUrl);
       const src = name && this.image(name);
       const field = picture.sourceField?.expr;
@@ -1736,7 +1738,7 @@ class View {
           box.dataset.cardMeasures = String(d.measures.length);
         }
         const display = {
-          w, h:ht, lang:this.o.language, colors:col,
+          w, h:ht, lang:this.o.language, colors:col, report:this.file.report!,
           fmt:(i:number,row:Value[])=>this.fmtOf(d,i,row),
           color:(row:Value[])=>rule ? colorOf(rule,look(row),col) : undefined,
           picture:(url:string)=>this.webImage(url,'pv-card-image')
@@ -1773,7 +1775,7 @@ class View {
       case 'slicer': case 'advancedSlicerVisual': case 'listSlicer': return this.slicer(v, box, ctx, redraw, page);
       case 'textSlicer': return this.textSlicer(v, box, ctx, redraw, page);
       case 'table': case 'tableEx': {
-        const proj = Object.values(v.roles).flat().map(p=>this.o.language === 'ru' && p.field.kind==='agg' && p.label==='Sum of '+p.field.name ? {...p,label:'Сумма '+p.field.name} : p);
+        const proj = Object.values(v.roles).flat().map(p=>tableField(p,b,this.o.language));
         v = { ...v, roles:{Values:proj} };
         const rules = this.cellRules(v);
         const sortKey = JSON.stringify([page.name,v.id]), order = this.tableOrder.get(sortKey);
@@ -1782,8 +1784,7 @@ class View {
         // Bounded by the engine group limit and a cell budget for wide reports.
         const max = v.sort.length ? Math.max(2000,Math.min(60001,Math.floor(1e6 / Math.max(1,proj.length + rules.extra.length)))) : 2000;
         const d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max, tablePreview:2000, extra:rules.extra });
-        const refOf = (label: string) => proj.find(x => x.label === label)?.ref ?? '';
-        const heads = [...d.groups, ...d.measures].map(x => refOf(x.label));
+        const projection = tableProjection(proj,b);
         const button = h('button', { type: 'button', class: 'pv-btn pv-xlsx', title: this.s.exportExcelTitle, 'aria-label': this.s.exportExcelTitle, onclick: () => void this.exportTableXlsx(v, page, ctx, after, applied, button) }, 'Excel');
         box.append(this.tableTools(button,v,applied,choice=>{
           if (choice) this.tableOrder.set(sortKey,choice);
@@ -1795,10 +1796,13 @@ class View {
         if (d.groups.length && d.measures.length && d.rows.length && lit(visualStyle(v,'total').totals) !== false) {
           try {
             const result = b.data({ ...v, roles:{ Values:proj } }, [], ['Values'], ctx, after, { max:1 });
-            if (!result.missed && result.rows.length) total = result;
+            if (!result.missed && !result.measures.some(m=>m.error)) {
+              // A blank scalar result still has a visible (empty) total band.
+              total = result.rows.length ? result : {...result, rows:[result.measures.map(()=>null)]};
+            }
           } catch (e) { passOn(e); }
         }
-        const grid = this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => heads.indexOf(ref)), refOf, v, total);
+        const grid = this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => projection.refs.indexOf(ref)), projection.positions, v, total);
         box.append(grid);
         return done(d);
       }
@@ -2521,11 +2525,36 @@ class View {
         line = kind.line === 'all' || kind.area,
         steady =
           categoryAxis.axisType !== 'Categorical' &&
-          (type === 'dateTime' || ((line || categoryAxis.axisType === 'Scalar') && (type === 'int' || type === 'double'))),
+          (type === 'dateTime' || ((line || /columnchart$/i.test(v.type) || categoryAxis.axisType === 'Scalar') && !parents.length && (type === 'int' || type === 'double'))),
         along = steady || onCat || (!f && (line || type === 'dateTime' || type === 'int' || !!b.col(d.groups[0].ref)?.sortBy));
+      // Expanded categories are tuples. A leaf can occur under more than
+      // one parent and must stay within its branch, including when labels
+      // are displayed on separate rows of the axis.
+      const parentOrder = parents.map((_, i) => {
+        const ref = d.groups[i + 1].ref;
+        const order = b.sorter(ref);
+        const direction = v.sort.find(s => {
+          const key = b.columnOf(s.field);
+          return key?.table === ref.table && key.column === ref.column;
+        })?.desc ? -1 : 1;
+        return (x: Value, y: Value) => direction * order(x, y);
+      });
       // Sorted by a column that is not on the axis: by its smallest value in each category.
-      const other = !panel && f && !onCat && (f.field.kind === 'column' || f.field.kind === 'level') && fr ? this.orderBy(d.groups[0].ref, fr, ctx) : undefined;
-      if (panel) list.sort((x, y) => c(x.v, y.v));
+      const other = !parents.length && !panel && f && !onCat && (f.field.kind === 'column' || f.field.kind === 'level') && fr ? this.orderBy(d.groups[0].ref, fr, ctx) : undefined;
+      if (parents.length && (!f || fr)) {
+        const reverse = v.sort.some(s => {
+          const key = b.columnOf(s.field);
+          return key?.table === d.groups[0].ref.table && key.column === d.groups[0].ref.column && s.desc;
+        });
+        list.sort((x, y) => {
+          for (let i = 0; i < parentOrder.length; i++) {
+            const order = parentOrder[i](x.parent[i], y.parent[i]);
+            if (order) return order;
+          }
+          return (reverse ? -1 : 1) * c(x.v, y.v);
+        });
+      }
+      else if (panel) list.sort((x, y) => c(x.v, y.v));
       else if (other && !steady) list.sort((x, y) => compare(other.get(show(x.v)) ?? null, other.get(show(y.v)) ?? null) * (f.desc ? -1 : 1));
       else list.sort((x, y) => (along ? c(x.v, y.v) * (onCat && f.desc && !steady ? -1 : 1) : (y.sum - x.sum) * (f && !f.desc ? -1 : 1) || c(x.v, y.v)));
       keys = list.map(x => x.key);
@@ -2637,7 +2666,7 @@ class View {
         opacity: transparency != null ? Math.max(0, 1 - transparency / 100) : undefined,
         labelStyle: {
           show: label.showSeries ?? label.show,
-          position: label.labelPosition,
+          position: /^auto$/i.test(label.labelPosition ?? '') ? undefined : label.labelPosition,
           size: points(label.fontSize, fluent ? 9.5 : 9),
           color: paintOf(label.color, palette),
           background: label.enableBackground,
@@ -2703,6 +2732,8 @@ class View {
         : undefined;
     };
     const readAxis = (props: Json) => ({
+      bold: props.bold === true || /bold/i.test(props.fontFamily ?? ''),
+      italic: props.italic === true,
       size: Math.min(responsive ? 12 : 28, points(props.fontSize, fluent ? 10.5 : classic ? 8 : 9)),
       color: paintOf(props.labelColor, palette) ?? (fluent ? '#616161' : undefined),
       units: number(props.labelDisplayUnits),
@@ -2778,18 +2809,31 @@ class View {
       totalLabels: totals.show === true,
       totalStyle: { units: number(totals.labelDisplayUnits), precision: number(totals.labelPrecision) },
     };
-    if (
-      hasCat &&
-      !kind.horizontal &&
-      categoryAxis.axisType !== 'Categorical' &&
-      cats.length > 1 &&
-      cats.every(x => x instanceof DateTime || typeof x === 'number') &&
-      (cats[0] instanceof DateTime || kind.line === 'all' || kind.area || categoryAxis.axisType === 'Scalar')
-    ) {
-      const values = cats.map(x => toNum(x)!);
+    const scalarCandidate = hasCat && !kind.horizontal && categoryAxis.axisType !== 'Categorical' && cats.length > 1;
+    let calendar: number[] | undefined;
+    if (scalarCandidate && parents.length && (kind.line === 'all' || kind.area || categoryAxis.axisType === 'Scalar') &&
+        active.every(p => p.field.kind === 'level' && p.field.column)) {
+      const groups = [...d.groups.slice(1, parents.length + 1), d.groups[0]];
+      if (groups.every(g => g.ref.table === groups[0].ref.table)) {
+        const order = groups.map(g => b.orderKey(g.ref));
+        const dates = cats.map((x, i) => [...parentValues[i], x].map((part, j) => {
+          const key = order[j]?.(part) ?? part;
+          return typeof key === 'number' ? key : null;
+        }));
+        calendar = calendarAxis(groups.map(g => g.ref.column), dates, labels.length - cats.length);
+        if (calendar) {
+          o.categoryTiers = undefined;
+          o.categoryTitle = axisTitle(categoryAxis, parents[0].label);
+          c.labels = calendar.map(value => show(new DateTime(value), 'Short Date'));
+        }
+      }
+    }
+    if (calendar || (scalarCandidate && !parents.length && cats.every(x => x instanceof DateTime || typeof x === 'number') &&
+      (cats[0] instanceof DateTime || kind.line === 'all' || kind.area || /columnchart$/i.test(v.type) || categoryAxis.axisType === 'Scalar'))) {
+      const values = calendar ?? cats.map(x => toNum(x)!);
       const gap = values.at(-1)! - values.at(-2)!;
       while (values.length < labels.length) values.push(values.at(-1)! + gap);
-      o.scalar = { values, date: cats[0] instanceof DateTime };
+      o.scalar = { values, date: !!calendar || cats[0] instanceof DateTime, calendar: !!calendar };
       o.referenceDates = (v.objects?.xAxisReferenceLine ?? []).flatMap((entry: Json) => {
         const p = entry.properties ?? {},
           raw = lit(p.value),
@@ -2923,9 +2967,8 @@ class View {
     const mode = lit(config.dropdownMode)===true?'Dropdown':String(lit(config.mode)??'');
     const numeric = col.type==='int'||col.type==='double'||col.type==='decimal';
     const parameter=numeric && !mode && config.numericStart && !config.numericEnd;
-    const header = lit(headerStyle.show)!==false && v.type!=='listSlicer';
-    const head = h('div',{class:'pv-title pv-slicehead'},header?h('span',{},advanced&&v.roles.Label?.length?
-      v.roles.Label[0].label+(ru?' по ':' by ')+name:name):null);
+    const header = lit(headerStyle.show)!==false && !advanced && v.type!=='listSlicer';
+    const head = h('div',{class:'pv-title pv-slicehead'},header?h('span',{},name):null);
     styleSlicer(v,wrap,head,this.colors(),fluent);
     const dropdown = mode==='Dropdown';
     if(now&&!dropdown&&!parameter&&!lit(selection.strictSingleSelect)) head.append(h('button',{
@@ -3011,15 +3054,33 @@ class View {
       return { missed: 0, cut: res.truncated };
     }
     if (mode === 'Dropdown') {
-      const sel = h('select', { class: 'pv-select', 'aria-label': name, onchange: (e: Event) => { const k = Number((e.target as HTMLSelectElement).value); set(k < 0 ? undefined : [all[k]]); } });
+      const sel = h('select', { class: 'pv-select', 'aria-label': name });
       wrap.classList.add('pv-dropdown');
       sel.style.backgroundColor = paintOf(items.background,this.colors()) ?? '';
       sel.style.color = paintOf(items.fontColor,this.colors()) ?? '';
       sel.append(h('option', { value: -1 }, v.type==='listSlicer'?(ru?'Выбрать ':'Select ')+name:this.s.all));
-      all.slice(0, 2000).forEach((x, k) => sel.append(h('option', { value: k, selected: now?.length === 1 && compare(now[0], x) === 0 }, label(x))));
-      if (now && now.length > 1) sel.append(h('option', { value: -2, selected: true, disabled: true }, `${now.length}`));
+      const single = now?.length === 1 ? all.findIndex(x => compare(now[0], x) === 0) : -1;
+      all.slice(0, 2000).forEach((x, k) => sel.append(h('option', { value: k, selected: k === single }, label(x))));
+      if (single >= 2000) sel.append(h('option', { value: single, selected: true }, label(all[single])));
+      if (now && now.length > 1) sel.append(h('option', { value: -2, selected: true, disabled: true }, ru ? `Выбрано · ${now.length}` : `${now.length}`));
+      const prior = sel.value;
+      const multi = all.length > 1 && !lit(selection.strictSingleSelect) && !lit(selection.singleSelect)
+        ? multipleChoices(name, () => ({ items: all.map(label), initial: all.flatMap((value, i) => has(value) ? [i] : []) }), this.o.language,
+          ids => set(ids.length ? ids.map(i => all[i]) : undefined))
+        : undefined;
+      if (multi) sel.insertBefore(multi.option, sel.options[1]);
+      sel.onchange = () => {
+        if (sel.value === 'multi' && multi) {
+          sel.value = prior;
+          multi.open(sel);
+          return;
+        }
+        const k = Number(sel.value);
+        set(k < 0 ? undefined : [all[k]]);
+      };
       wrap.append(sel);
       box.append(wrap);
+      styleSlicerBody(v,wrap,this.colors(),fluent);
       return { missed: 0, cut: res.truncated };
     }
     const toggle = (x: Value, on: boolean) => {
@@ -3032,10 +3093,10 @@ class View {
       set(next.length ? next : undefined);
     };
     if (horizontal) {
-      const layout=visualStyle(v,'layout'), vertical=advanced&&Number(lit(layout.orientation))===1;
       const row=h('div',{class:'pv-tiles'+(advanced?' pv-button-slicer':'')});
-      const columns=vertical?1:advanced?Math.min(all.length,Number(lit(layout.maxTiles)??all.length)):Math.min(all.length,Math.max(1,Math.floor(v.w/100)));
-      row.style.gridTemplateColumns='repeat('+Math.max(1,columns)+',minmax(0,1fr))';
+      if(lit(selection.selectAllCheckboxEnabled)===true)row.append(h('button',{
+        type:'button',class:'pv-tile pv-all-tile','aria-pressed':String(!now),onclick:()=>set(undefined)
+      },h('span',{},ru?'Выбрать все':'Select all')));
       const pictures=(v.objects?.image??[]).filter((x:Json)=>x.properties?.image?.expr);
       const extra=pictures.flatMap((entry:Json,i:number)=>{
         const expression=b.expressionOf(fieldOf(entry.properties.image.expr));
@@ -3101,6 +3162,7 @@ class View {
       wrap.append(list);
     }
     box.append(wrap);
+    styleSlicerBody(v,wrap,this.colors(),fluent);
     return { missed: 0, cut: false };
   }
 
@@ -3366,7 +3428,7 @@ class View {
   /** Fluent tables place sort and filter actions in the visual heading. */
   private tableTools(button: HTMLButtonElement, v:Visual, applied:VisualFilters, change?: (choice?:{ref:string;desc:boolean})=>void) {
     const tools = h('div',{class:'pv-tabletools'},button);
-    if (!/^Fluent2/i.test(this.file.report?.baseTheme ?? '')) return tools;
+    if (!this.file.report?.dataFilterActions) return tools;
     const ru = this.o.language==='ru', fields = Object.values(v.roles).flat();
     tools.classList.add('pv-fluent-tools');
     if (change && fields.length) {
@@ -3406,13 +3468,14 @@ class View {
     return tools;
   }
 
-  private grid(d: Data, order: string[], paint?: (td: HTMLElement, ref: string, row: Value[], own: number) => void, refOf?: (label: string) => string, v?: Visual, total?: Data): HTMLElement {
+  private grid(d: Data, order: string[], paint?: (td: HTMLElement, ref: string, row: Value[], own: number) => void, positions?: readonly number[], v?: Visual, total?: Data): HTMLElement {
     const heads = [...d.groups.map((g, i) => ({ label: g.label, i, f: g.format, error: undefined as string | undefined, cat: g.category })), ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, f: m.format, error: m.error, cat: m.category }))];
-    heads.sort((x, y) => order.indexOf(x.label) - order.indexOf(y.label));
+    const position = (x:typeof heads[number])=>positions?.[x.i] ?? order.indexOf(x.label);
+    heads.sort((x, y) => position(x) - position(y));
     if (!d.rows.length) return h('p', { class: 'pv-small' }, this.s.noRows);
     const style = v && tableStyle(v,this.file.report!,this.colors());
     const fields = v && Object.values(v.roles).flat();
-    const columns = heads.map(x=>({ label:x.label, field:fields?.find(p=>p.ref === refOf?.(x.label)) }));
+    const columns = heads.map(x=>({label:x.label, field:fields?.[position(x)]}));
     const table = h('table',{class:'pv-table'});
     const head = h('tr', {}, ...heads.map((x,i) => {
       const th = h('th', { scope: 'col', 'data-dimension': d.groups[x.i] ? this.dimension(d.groups[x.i].ref) : undefined, title: x.error ? fill(this.s.formulaFailed, { why: x.error }) : undefined }, x.label + (x.error ? ' !' : ''));
@@ -3424,7 +3487,7 @@ class View {
       const ref = columns[j].field?.ref ?? '';
       const m = x.i - d.groups.length;
       const a = grand ? total! : d;
-      const format = m >= 0 ? this.fmtOf(a,m,r) ?? (columns[j].field?.field.kind === 'measure' ? '#,0.00' : undefined) : x.f;
+      const format = m >= 0 ? this.fmtOf(a,m,r) ?? fallbackTableFormat(columns[j].field,this.binding!) : x.f;
       const val = grand ? m < 0 ? j === 0 ? this.s.total : '' : a.measures[m]?.error ? null : r[m] : r[x.i];
       const td = !grand && x.cat === 'ImageUrl' && (val == null || val === '' || (typeof val === 'string' && /^http:\/\//i.test(val)))
         ? h('td',{},h('span',{class:'pv-image-slot',role:'img','aria-label':this.s.image}))
@@ -3442,21 +3505,20 @@ class View {
   }
 
   private matrix(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[], applied: VisualFilters, redraw:()=>void) {
+    if (v.roles.Values) v={...v,roles:{...v.roles,Values:v.roles.Values.map(p=>tableField(p,this.binding!,this.o.language))}};
     const style = tableStyle(v,this.file.report!,this.colors()), layout = tableLayout(v);
     const cells = new WeakMap<HTMLElement,{ value: Value; format?: string }>();
     const matrixCell = (r: Value[] | undefined, i: number, d: Data, role: 'value'|'subtotal'|'columnTotal'|'total' = 'value') => {
       const value = r?.[d.groups.length + i] ?? null;
-      const f = fields[i]?.field;
-      const type = f?.kind === 'agg' ? b.col({table:f.table,column:f.name})?.type : undefined;
       const saved = this.fmtOf(d,i,r);
       const format = /^Whole Number$/i.test(saved ?? '') && typeof value==='number' && !Number.isInteger(value)
-        ? '#,0.00' : saved ?? (f?.kind === 'calc' || type === 'double' || type === 'decimal' ? '#,0.00' : undefined);
+        ? '#,0.00' : saved ?? fallbackTableFormat(fields[i],b);
       const ref = refs[i];
       const td = this.cell(value,format);
       if (typeof value === 'number') td.textContent = tableNumber(value,format,style.props(ref),this.o.language);
       style.cell(td,ref,role);
       if (role === 'columnTotal') td.classList.add('pv-column-total');
-      cells.set(td, { value, format });
+      cells.set(td, { value, format:tableFormat(format,style.props(ref)) });
       return td;
     };
     let pending = 0, invalid = applied.missed > 0;
@@ -3465,7 +3527,11 @@ class View {
     const active = available.filter(p => p.active);
     const rowFields = !v.expansion?.length && active.length ? active : available;
     const leaf = rowFields.at(-1), leafRef = leaf && b.columnOf(leaf.field);
-    const identity = leafRef && b.col(leafRef)?.rowIdentity;
+    const leafColumn = leafRef && b.col(leafRef);
+    // A single display caption can have multiple sort keys, e.g. a
+    // month abbreviation repeated across distinct calendar years.
+    const useSortKey = rowFields.length===1 && !v.roles.Values?.some(p=>p.field.kind==='calc');
+    const identity = leafColumn?.rowIdentity ?? (useSortKey ? leafColumn?.sortBy : undefined);
     const grouping = identity && leafRef && !rowFields.some(p => b.columnOf(p.field)?.column === identity)
       ? [{ field:{kind:'column' as const,table:leafRef.table,name:identity}, label:'', ref:'' }] : [];
     const [columnField, nextColumn] = (v.roles.Columns ?? []).filter(p=>b.columnOf(p.field));
@@ -3520,7 +3586,9 @@ class View {
     const level = matrixColumnLayout(top,hasCols ? cols : [],columnOpen,this.s.total,showColumnTotal,
       top.details ? b.sorter(top.details.groups[colAt+1].ref) : undefined);
     const columnLabels = level.slots.map(c=>c.label);
-    if (showColumnTotal) columnLabels.push(this.s.total);
+    const rowLabel = typeof layout.rowLabel==='string' ? layout.rowLabel : this.s.total;
+    const columnLabel = typeof layout.columnLabel==='string' ? layout.columnLabel : this.s.total;
+    if (showColumnTotal) columnLabels.push(columnLabel);
     if (transposed) table.classList.add('pv-values-on-row');
     if (layout.tabular) table.classList.add('pv-tabular');
     const columns: TableColumn[] = rowLabels.map((label,i)=>({ label, field:transposed ? fields[0] : rowFields[i], rowHeader:true }));
@@ -3555,7 +3623,7 @@ class View {
         }
         groups.append(th);
       }
-      if (showColumnTotal) groups.append(heading({label:this.s.total,total:true},per));
+      if (showColumnTotal) groups.append(heading({label:columnLabel,total:true},per));
       head.append(groups);
       if (top.details) {
         const detailHead=h('tr',{},heading({label:nextColumn.label},span));
@@ -3603,7 +3671,7 @@ class View {
       validate(d);
       const gi = depth, kk = d.groups.length, ci = hasCols ? kk - 1 : -1;
       const rows = new Map<string, { id: string; v: Value; cells: Map<string, Value[]> }>();
-      const groupKey = (r: Value[]) => grouping.length && depth+1 === rowFields.length ? key(r[gi+1]) : key(r[gi]);
+      const groupKey = (r: Value[]) => grouping.length && depth+1 === rowFields.length ? JSON.stringify([key(r[gi]),key(r[gi+1])]) : key(r[gi]);
       const paint = this.painter(rules, d, d.extra, ref => { const i = refs.indexOf(ref); return i < 0 ? -1 : kk + i; });
       for (const r of d.rows) {
         if (path.some((x,i)=>compare(x,r[i])!==0)) continue;
@@ -3709,7 +3777,7 @@ class View {
           validate(detail);
           for (const r of detail.rows) by.set(matrixChildKey(r[0],r[1]),r);
         }
-        const label = h('th', { scope:'row', colspan:span }, this.s.total);
+        const label = h('th', { scope:'row', colspan:span }, rowLabel);
         style.cell(label,'','total');
         if (rowFields.length>1 && stepped && layout.buttons) label.style.paddingLeft=(5+layout.buttonSpace)+'px';
         const totalRow = h('tr', { class:'pv-total' }, label);
@@ -3733,7 +3801,7 @@ class View {
     // Desktop shows an empty total band when the current calendar filters
     // every record. It is a visual placeholder, not an exported data row.
     if (!top.rows.length && layout.totalRow && rowFields.length && m) {
-      const tr = h('tr',{class:'pv-total pv-empty-total'},h('th',{scope:'row',colspan:span},this.s.total));
+      const tr = h('tr',{class:'pv-total pv-empty-total'},h('th',{scope:'row',colspan:span},rowLabel));
       for (let i=span;i<columns.length;i++) tr.append(h('td'));
       for (const cell of tr.cells) style.cell(cell,'','total');
       body.append(tr);
@@ -3876,20 +3944,23 @@ class View {
         return `${table}[${column}] IN [${values.map(x => show(x)).join(', ')}]`;
       });
       const proj = Object.values(v.roles).flat(), rules = this.cellRules(v);
-      const d = await this.away(() => b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 1_000_000, extra: rules.extra }));
+      const d = await this.away(() => b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 1_000_000, tableOrder:true, extra: rules.extra }));
       task.signal.throwIfAborted();
       if (d.missed || (after.length && d.truncated)) throw new Error(this.s.exportIncomplete);
       const error = d.measures.find(m => m.error)?.error;
       if (error) throw new Error(fill(this.s.formulaFailed, { why: error }));
-      b.sortTable(v, d);
-      const refOf = (label: string) => proj.find(x => x.label === label)?.ref ?? '';
-      const heads = [...d.groups, ...d.measures].map(x => refOf(x.label));
+      const projection = tableProjection(proj,b);
+      const style = tableStyle(v,this.file.report!,this.colors());
       const visual = v.title || this.s.exportDataSheet;
       const blob = await tableXlsx({
         signal: task.signal, progress: task.progress,
-        data: d, order: proj.map(x => x.label), refOf,
-        formatOf: (measure, row) => this.fmtOf(d, measure, row),
-        paint: this.painter(rules, d, d.extra, ref => heads.indexOf(ref)),
+        data: d, order: proj.map(x => x.label), positions:projection.positions,
+        refOf: (_,index)=>projection.refs[index] ?? '',
+        formatOf: (measure, row) => {
+          const field = proj[projection.positions[d.groups.length + measure]];
+          return tableFormat(this.fmtOf(d,measure,row) ?? fallbackTableFormat(field,b),style.props(field?.ref ?? ''));
+        },
+        paint: this.painter(rules, d, d.extra, ref => projection.refs.indexOf(ref)),
         metadata: { source: this.sourceName, page: page.title, visual, filters, picks, truncated: d.truncated },
         strings: this.s,
       });

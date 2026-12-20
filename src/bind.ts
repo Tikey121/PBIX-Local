@@ -1,4 +1,6 @@
 // From report fields and filters to engine queries.
+import { applyDaxSemantics, propagateUnknownMembers } from './daxSemantics.js';
+import { reuseIteratorValues } from './daxIterators.js';
 import { visualCalcs } from './calcs.js';
 import { Ctx, DateTime, DaxError, Engine, compare, type Node, type QueryMeasure, type QueryResult, type Value } from 'daxlang';
 import { fieldOf, literal, type FieldExpr, type Filter, type Json, type Visual } from './report.js';
@@ -22,6 +24,8 @@ interface DataOptions {
   max?: number;
   /** Keep only the ordered head in the worker response for a report table. */
   tablePreview?: number;
+  /** Sort a complete table before returning it from the model worker. */
+  tableOrder?: boolean;
   extra?: { key: string; expression: string }[];
 }
 
@@ -62,13 +66,40 @@ function useAutoDateHierarchy(engine: Engine) {
   };
 }
 
-/** A missing foreign key creates a virtual blank row on the lookup side.
- * A bidirectional one-to-one extension of that lookup must see the same blank,
- * otherwise an expanded FILTER(fact, ...) drops all unmatched rows. Keep this
- * compatibility shim local to each daxlang store, including role-specific ones.
- * The check stays lazy: large columns can be owned exclusively by the worker. */
+/**
+ * In a populated group, CALCULATE(SUM(T[X]), T[K]=SELECTEDVALUE(T[K]))
+ * already has the requested filter. Avoid a scan of the entire key domain
+ * for every group. Never drop modifiers or filters from a different table.
+ */
+function groupedSum(engine:Engine, call: Extract<Node,{k:'call'}>, ctx:Ctx) {
+  if (call.args.length<2 || !ctx.scope.size || ctx.rows.length || ctx.tuples.length || ctx.rels.size) return;
+  const [sum,...filters]=call.args;
+  if (sum?.k!=='call' || sum.fn!=='SUM' || sum.args.length!==1) return;
+  const field=sum.args[0];
+  if (field?.k!=='col' || !field.table || field.level) return;
+  const table=engine.store.byName.get(field.table.toLowerCase());
+  if (!table) return;
+  for (const f of filters) {
+    if (f?.k!=='bin' || f.op!=='=' || f.a.k!=='col' || f.a.table!==field.table || f.a.level) return;
+    if (f.b.k!=='call' || f.b.fn!=='SELECTEDVALUE' || f.b.args.length!==1) return;
+    const selected=f.b.args[0];
+    if (selected?.k!=='col' || selected.level || selected.table!==field.table || selected.name!==f.a.name) return;
+    const key=table.byName.get(f.a.name.toLowerCase());
+    if (!key || !ctx.scope.has(key)) return;
+    const code=ctx.cols.get(key);
+    if (typeof code!=='number' || code<0) return;
+    // Loose DAX equality can make BLANK equal to zero, false or empty text.
+    const value=key.dict[code];
+    if (!value || value instanceof DateTime && value.v===0) return;
+  }
+  return ctx.visible(table).length ? sum : undefined;
+}
+
+/** Install compatibility helpers on each store, including role-specific ones. */
 function shareUnknownMembers(engine: Engine): Engine {
   useAutoDateHierarchy(engine);
+  reuseIteratorValues(engine);
+  applyDaxSemantics(engine);
   // Running-total quick measures use a lexicographic cursor in FILTER.
   // Keep the original expressions intact for the formula inspector.
   const evaluate = engine.eval.bind(engine);
@@ -84,6 +115,10 @@ function shareUnknownMembers(engine: Engine): Engine {
         break;
       }
     }
+    if (n.k==='call' && n.fn==='CALCULATE' && !env.frames.length) {
+      const sum=groupedSum(engine,n,env.ctx);
+      if (sum) return evaluate(sum,env);
+    }
     if (n.k !== 'call' || (n.fn !== 'ISONORAFTER' && n.fn !== 'ISAFTER')) return evaluate(n, env);
     const args = n.args;
     if (!args.length || args.length % 3 === 1) return evaluate(n, env);
@@ -96,36 +131,7 @@ function shareUnknownMembers(engine: Engine): Engine {
     }
     return n.fn === 'ISONORAFTER';
   };
-  type Table = Engine['store']['tabs'][number];
-  const seen = new Set<Table>();
-  for (const table of engine.store.tabs) {
-    if (seen.has(table)) continue;
-    const component = new Set([table]);
-    for (const t of component) {
-      seen.add(t);
-      for (const r of t.rels) if (r.one2one && r.def.active && r.def.both) component.add(r.other(t));
-    }
-    if (component.size < 2) continue;
-    const incoming = engine.store.rels.filter(r => !r.many2many && component.has(r.to));
-    let blank: boolean | undefined;
-    const hasBlank = () => {
-      if (blank !== undefined) return blank;
-      blank = incoming.some(r => r.rowMap.includes(r.to.rows));
-      if (blank) for (const r of incoming) {
-        if (!r.one2one || !r.def.active || !r.def.both || !component.has(r.from)) continue;
-        // Explicit dimension filters must reject the unknown row unless they
-        // include BLANK. Map the virtual row just like any other member.
-        const actual = r.rowMap;
-        if (actual.length !== r.from.rows) continue;
-        const extended = new Int32Array(actual.length + 1);
-        extended.set(actual);
-        extended[actual.length] = r.to.rows;
-        Object.defineProperty(r, 'rowMap', { configurable:true, value:extended });
-      }
-      return blank;
-    };
-    for (const t of component) Object.defineProperty(t, 'blank', { configurable: true, get: hasBlank });
-  }
+  propagateUnknownMembers(engine);
   return engine;
 }
 
@@ -233,7 +239,7 @@ export class Binding {
   }
   /** A column ordered by another, as months are by their number. */
   private orders = new Map<string, Map<string, Value>>();
-  private orderKey(r: ColumnRef): ((v: Value) => Value) | undefined {
+  orderKey(r: ColumnRef): ((v: Value) => Value) | undefined {
     const c = this.col(r), s = c?.sortBy ? this.col({ table: r.table, column: c.sortBy }) : undefined;
     if (!c || !s) return undefined;
     let map = this.orders.get(pickKey(r));
@@ -265,7 +271,11 @@ export class Binding {
       const [table, column] = k.split('\u0001');
       try { ctx = this.engine.context([{ table, column, values }], ctx); } catch { missed++; }
     }
-    for (const given of filters.flatMap(filterParts)) {
+    // Rank candidates after applying ordinary restrictions, regardless
+    // of the order in which the filter pane happened to serialize them.
+    const parts = filters.flatMap(filterParts);
+    parts.sort((a,b)=>Number(a.type==='TopN')-Number(b.type==='TopN'));
+    for (const given of parts) {
       if (!given.where.length) continue;
       // The condition may test another column than the one shown, such as the key behind a name.
       const named = columnsIn(given.where.map(w => w.Condition)), real = named.map(x => fieldOf(x, given.from));
@@ -549,8 +559,8 @@ export class Binding {
     // A physical slice followed by sorting returns the wrong top rows.
     // Keep the full groups local to the worker until sorting is complete.
     let ranges: Data['ranges'];
-    if (opts.tablePreview) {
-      if (rows.length > opts.tablePreview) {
+    if (opts.tablePreview || opts.tableOrder) {
+      if (opts.tablePreview && rows.length > opts.tablePreview) {
         ranges = {};
         for (let i=0;i<w+more.length;i++) {
           const index = i<w ? i : i+extra.length;
@@ -565,7 +575,7 @@ export class Binding {
         }
       }
       this.sortTable(v,{groups,measures,rows});
-      if (rows.length > opts.tablePreview) { rows = rows.slice(0,opts.tablePreview); res.truncated = true; }
+      if (opts.tablePreview && rows.length > opts.tablePreview) { rows = rows.slice(0,opts.tablePreview); res.truncated = true; }
     }
     // Values for formatting rules stay at the end of each row, so sorting keeps them in step; an error leaves them blank.
     const at: Record<string, number> = {};

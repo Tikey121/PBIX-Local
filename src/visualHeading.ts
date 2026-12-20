@@ -49,11 +49,13 @@ export function visualHeading(box:HTMLElement,v:Visual,report:Report,palette:str
   const edge=modern?16:5+inset;
   const input=v.type==='textSlicer'||v.type==='listSlicer'||/^textFilter/i.test(v.type);
   const show=v.titleShown ?? scalar(title.show) ?? (!implicitOff.test(v.type)||!!v.titleExpr);
-  const auto=input?{main:(v.roles.Values??Object.values(v.roles)[0])?.[0]?.label??'',by:''}:automatic.test(v.type) ? titleParts(v,!!language?.startsWith('ru')) : {main:'',by:''};
+  const buttonSlicer=v.type==='advancedSlicerVisual';
+  const field=(v.roles.Values??[]).map(value=>value.label).join(', ');
+  const auto=buttonSlicer?{main:v.roles.Label?.length?v.roles.Label[0].label+(language==='ru'?' по ':' by ')+field:field,by:''}:input?{main:(v.roles.Values??Object.values(v.roles)[0])?.[0]?.label??'',by:''}:automatic.test(v.type) ? titleParts(v,!!language?.startsWith('ru')) : {main:'',by:''};
   const separate=fluent && scalar(subtitle.show)!==false;
   const text=show ? (v.titleExpr?' ':v.title ?? [auto.main,!separate&&auto.by].filter(Boolean).join(' ')) : undefined;
   const sub=show&&scalar(subtitle.show)!==false ? (scalar(subtitle.text)??(separate?(v.title?[auto.main,auto.by].filter(Boolean).join(' '):auto.by):'')) : '';
-  const flush=/^(cardVisual|advancedSlicerVisual)$/.test(v.type)||fluent&&v.type==='slicer';
+  const flush=fluent&&/^(advancedSlicerVisual|cardVisual|slicer)$/.test(v.type);
   const top=number(pad.top,flush?0:text||sub?modern?14:inset:edge);
   const side=flush?0:edge;
   box.style.padding=[top,number(pad.right,side),number(pad.bottom,side),number(pad.left,side)].map(x=>x+'px').join(' ');
@@ -64,8 +66,8 @@ export function visualHeading(box:HTMLElement,v:Visual,report:Report,palette:str
     e.textContent=label;
     const typography=Object.assign({},...(report.styleThemes??[]).map(t=>t.textClasses?.title));
     const legacy=/^CY1[678]/i.test(report.baseTheme??'');
-    const px=number(style.fontSize,secondary?12:fluent?15:legacy?10:typography.fontSize??14)*4/3;
-    const family=scalar(style.fontFamily)??(secondary||legacy?'Segoe UI':typography.fontFace??'wf_standard-font');
+    const px=number(style.fontSize,secondary?12:fluent?15:legacy?10:buttonSlicer?14:typography.fontSize??14)*4/3;
+    const family=scalar(style.fontFamily)??(buttonSlicer&&fluent?'Segoe UI Semibold':secondary||legacy?'Segoe UI':typography.fontFace??'wf_standard-font');
     const standard=/wf_standard-font|^DIN$/i.test(family);
     e.style.fontWeight=scalar(style.bold)?'700':'400';
     if(standard)e.style.fontFamily='Bahnschrift,"Segoe UI",sans-serif';
@@ -79,7 +81,8 @@ export function visualHeading(box:HTMLElement,v:Visual,report:Report,palette:str
     if(['center','right','left'].includes(align))e.style.textAlign=align;
     const lineHeight=standard? Math.round(px*(/[а-яё]/i.test(label)?1.16:1.04)):Math.round(Math.round(px)*1.32);
     e.style.lineHeight=lineHeight+'px';
-    e.style.paddingBottom=(!secondary&&sub?2:modern?16:5)+'px';
+    const spacing=buttonSlicer?props('spacing'):{};
+    e.style.paddingBottom=number(spacing.spaceBelowTitle??spacing.verticalSpacing,!secondary&&sub?2:modern?16:5)+'px';
     if(scalar(style.titleWrap)===true || scalar(style.wrap)===true) e.style.whiteSpace='normal';
     box.append(e);
   }

@@ -1,6 +1,8 @@
 import { strToU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { actionStyle, frameShadow, frameStyle, imageFit, pageBackground, reportImage, shapeStyle, stateProperties, type DecorOptions } from '../src/decor.js';
+import { actionStyle, frameShadow, frameStyle, imageFit, imagePadding, navigatorShape, pageBackground, reportImage, shapeStyle, stateProperties, type DecorOptions } from '../src/decor.js';
+import { tileGrid, tileValue } from '../src/cards.js';
+import { slicerGrid } from '../src/slicerVisual.js';
 import { growthTrend, narrativeSummary } from '../src/narrativeText.js';
 import { paintOf, readReport, themeColor, themeProperties, type Page, type Report, type Visual } from '../src/report.js';
 
@@ -91,5 +93,55 @@ describe('Dynamic text templates',()=>{
     expect(growthTrend(data.filter((_,i)=>i!==6))).toBeUndefined();
     expect(growthTrend(data.map(([x,k])=>[x,k,10]))).toBeUndefined();
     expect(growthTrend(data.map(([x,k,y])=>[x,k,-Number(y)]))).toBeUndefined();
+  });
+});
+
+
+describe('Card, slicer and navigation geometry',()=>{
+  it('respects card padding, fixed columns, gap and vertical layouts',()=>{
+    const v=visual('cardVisual',{layout:[props({columnCount:lit('2L'),paddingUniform:lit('6L'),columnPadding:lit('4L')})]});
+    expect(tileGrid(v,report(),400,200,4)).toMatchObject({columns:2,rows:2,width:192,height:90});
+    const stacked=visual('cardVisual',{layout:[props({orientation:lit('1D')})]});
+    expect(tileGrid(stacked,report({baseTheme:'Fluent2'}),400,200,2)).toMatchObject({columns:1,rows:2,width:400,height:96});
+    expect(tileGrid(stacked,report(),3,8,3)).toMatchObject({width:1,height:1});
+  });
+  it('distinguishes automatic units, raw display, percentages, text and blanks',()=>{
+    expect(tileValue(4500,'#,0.00',{},'ru')).toBe('4,50 тыс.');
+    expect(tileValue(4500,'0',{labelDisplayUnits:lit('1D')},'en')).toBe('4500');
+    expect(tileValue(0.41,'0.00%',{},'ru')).toBe('41,00%');
+    expect(tileValue('Q1.2026',undefined,{},'ru')).toBe('Q1.2026');
+    expect(tileValue(null,undefined,{showBlankAs:lit("'—'")},'ru')).toBe('—');
+  });
+  it('uses authored rows, columns and spacings, counting the separate select-all button',()=>{
+    const v=visual('advancedSlicerVisual',{layout:[props({columnCount:lit('3L'),rowCount:lit('7L'),columnPadding:lit('6L'),rowPadding:lit('4L')})]});
+    expect(slicerGrid(v,21,312,313)).toEqual({columns:3,rows:7,rowGap:4,columnGap:6});
+    expect(slicerGrid(visual('advancedSlicerVisual'),6,273,292)).toMatchObject({columns:3,rows:2});
+    const strip=visual('advancedSlicerVisual',{layout:[props({orientation:lit('1D'),maxTiles:lit('5L')})]});
+    expect(slicerGrid(strip,5,198,220)).toMatchObject({columns:1,rows:5});
+    expect(slicerGrid(strip,8,198,220)).toMatchObject({columns:1,rows:5});
+    expect(slicerGrid(visual('slicer'),3,380,74)).toMatchObject({columns:3,rows:1});
+    expect(slicerGrid(visual('slicer'),4,300,179)).toMatchObject({columns:2,rows:2});
+  });
+  it('resolves image insets from the base theme and overrides on each side',()=>{
+    const themes=[{visualStyles:{image:{'*':{padding:[{left:0,top:0,right:0,bottom:0}]}}}},
+      {visualStyles:{'*':{'*':{padding:[{left:15},{right:15},{top:15},{bottom:15}]}}}}];
+    expect(imagePadding(visual('image'),report(),1)).toBe('5px 5px 5px 5px');
+    expect(imagePadding(visual('image'),report({styleThemes:themes.slice(0,1)}),1)).toBe('0px 0px 0px 0px');
+    const pic=visual('image',{image:[props({sourceFile:{image:{}}})]},{padding:[props({left:lit('3D')})]});
+    expect(imagePadding(pic,report({styleThemes:themes}),1)).toBe('15px 15px 15px 3px');
+  });
+  it('measures the default shadow, rounded tabs and pentagons in visual coordinates',()=>{
+    expect(frameShadow({show:lit('true')},[],1)).toMatch(/^7\.07px 7\.07px 10px 3px /);
+    expect(navigatorShape('rectanglerounded',160,40,25).radius).toBe(10);
+    expect(navigatorShape('pill',160,40).radius).toBe(20);
+    expect(navigatorShape('pentagon',180,80).path).toMatch(/^M 90 0 L 180 .* Z$/);
+    expect(navigatorShape('tabcuttopcorners',160,40,25).path).toBe('M 10 0 H 150 L 160 10 V 40 H 0 V 10 Z');
+  });
+  it('keeps a framed blank button distinct from an icon and explicit outlines',()=>{
+    const icon=[props({shapeType:lit("'back'")},'default')];
+    expect(actionStyle(visual('actionButton',{icon}),options).stroke).toBe(0);
+    expect(actionStyle(visual('actionButton',{icon:[props({shapeType:lit("'blank'")},'default')]}),options).stroke).toBe(3);
+    const v=visual('actionButton',{icon,outline:[props({show:lit('true'),weight:lit('2D')})],shape:[props({tileShape:lit("'rectangleRounded'"),rectangleRoundedCurve:lit('40L')})]});
+    expect(actionStyle(v,options)).toMatchObject({round:20,stroke:2});
   });
 });

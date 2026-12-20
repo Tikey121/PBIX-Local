@@ -18,7 +18,9 @@ export interface XlsxMetadata {
 export interface TableXlsxOptions {
   data: Data & { extra: Record<string, number> };
   order: string[];
-  refOf: (label: string) => string;
+  refOf: (label: string, index:number) => string;
+  /** Query index to original field position, including repeated captions. */
+  positions?: readonly number[];
   formatOf: (measure: number, row: Value[]) => string | undefined;
   paint?: (td: HTMLElement, ref: string, row: Value[], own: number) => void;
   metadata: XlsxMetadata;
@@ -34,10 +36,11 @@ export async function tableXlsx(o: TableXlsxOptions & ExportProgress): Promise<B
     ...d.groups.map((g, i) => ({ label: g.label, i, format: g.format, measure: -1 })),
     ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, format: m.format, measure: i })),
   ];
-  heads.sort((a, b) => o.order.indexOf(a.label) - o.order.indexOf(b.label));
+  const position = (x:typeof heads[number])=>o.positions?.[x.i] ?? o.order.indexOf(x.label);
+  heads.sort((a, b) => position(a) - position(b));
 
   const columns = heads.map(x => {
-    const ref = o.refOf(x.label);
+    const ref = o.refOf(x.label,x.i);
     const sample = d.rows.find(row => row[x.i] != null)?.[x.i];
     const style = book.styles.id(excelFormat(x.format, sample));
     let width = Math.min(80, Math.max(10, x.label.length + 3));

@@ -1,5 +1,17 @@
 const CSS = `
 .pv-frame-border::after{content:"";position:absolute;inset:0;box-sizing:border-box;border:var(--pv-frame-border);border-radius:inherit;pointer-events:none;z-index:1}
+.pv-choice-dialog{position:fixed;inset:0;margin:auto;width:min(380px,94vw);max-height:90dvh;border:1px solid var(--pv-line);border-radius:12px;background:var(--pv-bg);color:var(--pv-fg);padding:16px;box-shadow:0 12px 40px #0003;font:14px/1.4 "Segoe UI",sans-serif}
+.pv-choice-dialog[open]{display:flex;flex-direction:column;gap:10px}
+.pv-choice-dialog::backdrop{background:#0b23355c}
+.pv-choice-dialog strong{font-size:17px;overflow-wrap:anywhere}
+.pv-choice-dialog input[type=search]{width:100%;padding:7px;border:1px solid var(--pv-line);border-radius:5px;color:inherit;background:var(--pv-bg)}
+.pv-choice-list{min-height:36px;max-height:46dvh;overflow:auto;border-block:1px solid var(--pv-line)}
+.pv-choice-list label:not([hidden]){display:flex;align-items:center;padding:7px 3px;gap:9px;cursor:pointer;overflow-wrap:anywhere}
+.pv-choice-list label:hover{background:var(--pv-soft)}
+.pv-choice-list input{flex:none;accent-color:var(--pv-accent);height:16px;width:16px}
+.pv-choice-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.pv-choice-actions button:first-child{margin-right:auto}
+.pv-choice-actions .pv-btn:last-child{background:var(--pv-accent);color:white}
 .pv-action-icon{display:grid;place-items:center;flex-shrink:0;pointer-events:none}
 .pv-action-icon svg{height:100%;width:100%;display:block}
 .pv-root button.pv-ask{position:absolute;inset:0;cursor:pointer;background:none;padding:0;border:0}

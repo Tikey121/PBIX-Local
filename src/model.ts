@@ -10,7 +10,7 @@ export interface PbixColumn extends Column { table: string; rowIdentity?: string
 export interface PbixTable extends Table { columns: PbixColumn[]; description?: string; auto: boolean; expression?: string; query?: string; mode: 'import' | 'directQuery' | 'other' }
 export interface Hierarchy { table: string; name: string; levels: { name: string; column: string }[] }
 export interface Role { name: string; filters: { table: string; expression: string }[] }
-export interface PbixModel extends Model { tables: PbixTable[]; hierarchies: Hierarchy[]; expressions: { name: string; text: string }[]; roles: Role[]; terms?: Term[] }
+export interface PbixModel extends Model { culture?: string; tables: PbixTable[]; hierarchies: Hierarchy[]; expressions: { name: string; text: string }[]; roles: Role[]; terms?: Term[] }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const opt = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
@@ -136,7 +136,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
   const fsd = db.table('FormatStringDefinition');
   const fmtById = new Map(fsd.map(f => [f.ID, opt(f.Expression)])), fmtOf = (id: unknown, objectId: unknown, type: number) => (id ? fmtById.get(id as Cell) : undefined) ?? opt(fsd.find(f => f.ObjectID === (objectId as typeof f.ObjectID) && Number(f.ObjectType) === type)?.Expression);
   const measures: Measure[] = db.table('Measure').map(m => ({
-    name: str(m.Name), table: tname(m.TableID), expression: str(m.Expression), format: opt(m.FormatString), hidden: !!m.IsHidden, category: opt(m.DataCategory),
+    name: str(m.Name), table: tname(m.TableID), expression: str(m.Expression), currency: Number(m.DataType) === 10 || undefined, format: opt(m.FormatString), hidden: !!m.IsHidden, category: opt(m.DataCategory),
     formatExpression: fmtOf(m.FormatStringDefinitionID, m.ID, 8),
   }));
   const items = db.table('CalculationItem');
@@ -156,6 +156,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
     filters: perms.filter(p => p.RoleID === r.ID && p.FilterExpression).map(p => ({ table: tname(p.TableID), expression: str(p.FilterExpression) })),
   }));
   return {
+    culture: opt(db.table('Model')[0]?.Culture),
     tables: outTables, measures, relationships: rels, hierarchies, roles, calcGroups,
     functions: db.table('Function').map(f => parseFunction(str(f.Name), str(f.Expression))),
     expressions: db.table('Expression').map(e => ({ name: str(e.Name), text: str(e.Expression) })),

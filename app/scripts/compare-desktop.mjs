@@ -42,6 +42,15 @@ async function capture(page, info, dest, i, mode) {
   const height=page.viewportSize().height-stageHeight+info.clip.height+18+reserve
   await page.setViewportSize({width:Math.max(1640,info.clip.width+150),height})
   await ready(page)
+  // Some Desktop canvases fit the width and have a fractional height.
+  // Reproduce that constraint in the viewport, without stretching a capture
+  // or rounding the height before the viewer has fitted its visuals.
+  const size = await canvas.boundingBox()
+  if (size && Math.round(size.width) !== info.clip.width && Number.isInteger(info.width) && info.width >= 620) {
+    const frame = page.viewportSize().width - await stage.evaluate(el => el.clientWidth)
+    await page.setViewportSize({width:frame + info.clip.width + 16, height:height + 2})
+    await ready(page)
+  }
   await page.waitForTimeout(500)
   await page.waitForFunction(()=>!document.querySelector('.pv-stage .pv-wait, .pv-matrix[aria-busy=true], .pv-mapbox:empty'),null,{timeout:50000})
   await canvas.evaluate(async el=>Promise.all([...el.querySelectorAll('img')].map(img=>img.decode().catch(()=>{}))))

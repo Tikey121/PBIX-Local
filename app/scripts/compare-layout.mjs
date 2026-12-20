@@ -73,7 +73,7 @@ export async function compareReports(filenames, desktop) {
   assert.ok(filenames.length, 'Supply at least one PBIX')
   const dest = path.resolve(process.env.PBIX_QA_DIR || path.join(root, 'test-output', desktop ? 'desktop-layout' : 'layout'))
   fs.mkdirSync(dest,{ recursive: true })
-  const srv = desktop ? null : await preview({root, preview: {host: '127.0.0.1',port: 0,open: false}})
+  const srv = desktop ? null : await preview({root, build:{outDir:process.env.PBIX_DIST || 'dist'}, preview: {host: '127.0.0.1',port: 0,open: false}})
   const origin = desktop ? new URL(desktop.url()).origin : 'http://127.0.0.1:' + srv.httpServer.address().port
   // Use the same native scrollbar gutters as visible desktop windows.
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] })

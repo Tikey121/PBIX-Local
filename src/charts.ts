@@ -1,5 +1,5 @@
 import type { Extent, WaterfallStep, AxisScale, NumberStyle, ScaleBounds } from './axisLayout.js';
-import { bands, pointScale, chartNumber, chartUnit, dateTicks, linearScale, logScale, ribbons, smoothLine, splitScale, stackValue, tickStep } from './axisLayout.js';
+import { bands, pointScale, chartNumber, chartUnit, dateTicks, linearScale, lineLabelIndices, logScale, ribbons, smoothLine, splitScale, stackValue, tickStep } from './axisLayout.js';
 
 // Charts as SVG, drawn to a box in pixels.
 import type { GradientStop } from './rules.js';
@@ -56,6 +56,8 @@ const textW = (s: string, size = 11) => { let w = 0; for (const c of s) w += c.c
 const tip = (t: string) => svg('title', {}, t);
 
 interface AxisStyle extends ScaleBounds, NumberStyle {
+  bold?: boolean;
+  italic?: boolean;
   color?: string;
   size?: number;
   grid?: boolean;
@@ -148,7 +150,7 @@ export interface BarOptions {
   secondaryAxis?: AxisStyle;
   secondaryTitle?: AxisTitle;
   separate?: boolean;
-  scalar?: { values: number[]; date: boolean };
+  scalar?: { values: number[]; date: boolean; calendar?: boolean };
   preferredWidth?: number;
   maxMargin?: number;
   padding?: number;
@@ -591,8 +593,10 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
   const categorySize = compact && !o.fluent ? Math.min(category.size ?? 11, 11) : (category.size ?? 12);
   const valueSize = compact && !o.fluent ? Math.min(primary.size ?? 11, 11) : (primary.size ?? 12);
   const value2Size = secondary.size ?? valueSize;
-  const catFont = fontCss(categorySize, category.color);
-  const valFont = fontCss(valueSize, primary.color);
+  const axisFont = (size: number, style: AxisStyle) =>
+    fontCss(size, style.color) + (style.bold ? ';font-weight:700' : '') + (style.italic ? ';font-style:italic' : '');
+  const catFont = axisFont(categorySize, category);
+  const valFont = axisFont(valueSize, primary);
   const bars = c.series.filter(s => !s.line),
     lines = c.series.filter(s => s.line);
   const stack = o.stack ?? 'none',
@@ -653,11 +657,12 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
   const labeler = (s: Series) => {
     const style = s.labelStyle;
     const max = s.second && separate ? Math.max(...secondBounds.map(Math.abs)) : domain;
-    const units = style?.units || o.displayUnits || (max < 10000 ? 1 : chartUnit(max, s.format));
+    const denseColumns = !!o.scalar && !o.scalar.date && !s.line && n >= 20;
+    const units = style?.units || o.displayUnits || (max < 10000 && !denseColumns ? 1 : chartUnit(max, s.format));
     const auto =
       units === 1
         ? undefined
-        : !o.fluent && ((lines.length && bars.length) || (!o.horizontal && max / units < 10))
+        : (denseColumns && max / units < 10) || (!o.fluent && ((lines.length && bars.length) || (o.scalar?.calendar && max / units < 100) || (!o.horizontal && max / units < 10)))
           ? 1
           : o.fluent && stack === 'none' && lines.length && bars.length
             ? 1
@@ -748,7 +753,9 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
     if (!labelsFit) neg = pos = 0;
     const target = limit(Math.floor((usable - lw - pos * 0.45 - neg * 0.45) / 103), 1.6, 8);
     const bounds = { ...primary };
-    if (bounds.end == null && hi > 0 && lo === 0 && !full && !o.hideValues && target >= 3 && !o.fluent) {
+    if (bounds.start != null && bounds.start > 0 && bounds.end == null && hi > bounds.start && !full) {
+      bounds.end = hi;
+    } else if (bounds.end == null && hi > 0 && lo === 0 && !full && !o.hideValues && target >= 3 && !o.fluent) {
       const step = tickStep(hi - lo, target * 2);
       bounds.end = Math.ceil(hi / step) * step;
     }
@@ -757,8 +764,10 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
     const tickL = o.hideValues ? 0 : labelWidth(tick(scale.lo), valueSize) / 2 + 2;
     const tickR = o.hideValues ? 0 : labelWidth(tick(scale.hi), valueSize) / 2 + 3;
     const usableRange = Math.max(1, usable - lw - neg - pos);
-    const before = Math.max(0, neg - usableRange * scale.fraction(lo));
-    const after = Math.max(0, pos - usableRange * (1 - scale.fraction(hi)));
+    // An explicit minimum can put the zero baseline outside the plot.
+    // Do not reserve a label gutter for that clipped part of the axis.
+    const before = Math.max(0, neg - usableRange * limit(scale.fraction(lo), 0, 1));
+    const after = Math.max(0, pos - usableRange * (1 - limit(scale.fraction(hi), 0, 1)));
     const x0 = Math.max(lw + before + 2, tickL);
     const right = o.fluent && o.hideValues && !o.compact ? after * 0.65 : after;
     const x1 = Math.max(x0 + 1, usable - Math.max(right, tickR, 3));
@@ -899,11 +908,20 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
   const span = x1 - x0;
   const cluster = stack === 'none' ? Math.max(1, bars.length) : 1;
   const minStep = continuous || (o.compact && !o.fluent) || (o.fluent && o.hideValues) ? 0 : Math.min(span, Math.max(o.preferredWidth ?? 20, cluster * 5));
-  const band = bands(span, n, minStep, o.padding ?? 0.2, o.fluent ? 0.15 : bars.length && !o.area ? 0.3 : 0);
+  const numberColumns = continuous && bars.length > 0 && !o.scalar?.date;
+  const band = bands(span, n, minStep, o.padding ?? 0.2, numberColumns ? 0 : o.fluent ? 0.15 : bars.length && !o.area ? 0.3 : 0);
   const scroll = band.shown < n;
   const longest = Math.min(200, Math.max(0, ...c.labels.map(l => labelWidth(l, categorySize))));
   const tiers = o.categoryTiers ?? (o.categoryGroups ? [o.categoryGroups] : []);
-  const angle = continuous || longest <= band.step * 0.94 || o.categoryTiers ? 0 : o.compact || o.categoryGroups || band.step <= 23 ? 90 : o.fluent ? 35 : 45;
+  const wrapCategory = !continuous && !compact && longest > band.step * 0.94 && band.step >= 3 * categorySize &&
+    c.labels.every(label => {
+      if (labelWidth(label, categorySize) < band.step - 3) return true;
+      const [a, ...b] = label.split(' ');
+      return b.length && Math.max(labelWidth(a, categorySize), labelWidth(b.join(' '), categorySize)) <= band.step - 2;
+    });
+  const angle = continuous || wrapCategory || longest <= band.step * 0.94 ? 0
+    : o.categoryTiers ? (band.step < categorySize * 2.4 && !c.labels.some(l => l.includes(' ')) ? 90 : 0)
+    : o.compact || o.categoryGroups || band.step <= 23 ? 90 : o.fluent ? 35 : 45;
   const legendBottom = bottom - (scroll && !o.hideScroll ? 11 : 0);
   const maxLabel = o.compact ? Math.min(c.h * 0.64, 112) : Math.max(23, Math.min(c.h * (o.maxMargin ?? 0.27) + (angle === 90 ? 3 : 8), 120));
   const categoryHeight = o.hideCategory
@@ -911,11 +929,14 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
       ? 8
       : 2
     : !angle
-      ? categorySize + 5 + (o.categoryTiers && longest > band.step - 6 ? categorySize + 14 : 0)
+      ? categorySize + 5 + (o.categoryTiers && longest > band.step - 6 ? categorySize + 14 : wrapCategory ? categorySize + 3 : 0)
       : Math.min(maxLabel, longest * Math.sin((angle * Math.PI) / 180) + categorySize + 8);
   const y0 = Math.max(top + 3, legendBottom - catSpace - categoryHeight - tiers.length * (categorySize + 7));
   const reserve = o.totalLabels || (o.fluent && !!o.labels) || (o.labels && !lines.length);
-  const y1 = Math.min(y0 - 1, top + (reserve && !log ? (o.totalLabels ? 16 : o.compact ? 5 : 8) : 1));
+  const outsideSize = o.hideValues && !lines.length && !o.compact && (stack === 'none' || bars.length === 1)
+    ? Math.max(0, ...bars.filter(s => hasLabels(s) && !/inside|center/i.test(s.labelStyle?.position ?? '')).map(s => dataLabels.get(s)!.size + 4))
+    : 0;
+  const y1 = Math.min(y0 - 1, top + Math.max(outsideSize, reserve && !log ? (o.totalLabels ? 16 : o.compact ? 5 : 8) : 1));
   const Y = (v: number) => y0 - limit(scale.fraction(v), 0, 1) * (y0 - y1);
   const Y2 = (v: number) => y0 - limit(scale2.fraction(v), 0, 1) * (y0 - y1);
   if (!o.hideValues) {
@@ -950,14 +971,14 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
   axisCaption(plot, valueTitle, valSpace - 6, (y1 + y0) / 2, y0 - y1, true);
   axisCaption(plot, secondaryTitle, c.w - 5, (y1 + y0) / 2, y0 - y1, true);
 
-  const categoryPad = continuous ? Math.min(span * 0.21, bars.length && !o.area ? band.step * 0.78 : o.scalar?.date ? 16 : 10) : 0;
+  const categoryPad = continuous ? Math.min(span * (numberColumns ? 0.25 : 0.21), numberColumns ? band.step * 0.5 : bars.length && !o.area ? band.step * 0.78 : o.scalar?.date ? 16 : 10) : 0;
   const scalarX = (v: number) => x0 + categoryPad + ((span - categoryPad * 2) * (v - cat![0])) / (cat![n - 1] - cat![0]);
   if (continuous) {
     if (!o.hideCategory) {
-      const count = Math.max(1, Math.round(span / (o.scalar?.date ? 80 : 130)));
+      const count = Math.max(1, Math.round(span / (o.scalar?.date ? 80 : numberColumns && n > 20 ? 176 : 130)));
       const ticks = o.scalar?.date
         ? dateTicks([cat[0], cat[n - 1]], count, o.language)
-        : linearScale([cat[0], cat[n - 1]], count, { start: cat[0], end: cat[n - 1] }).ticks.map(value => ({ value, text: String(value) }));
+        : linearScale([cat[0], cat[n - 1]], cat.every(Number.isInteger) ? Math.min(count, cat[n - 1] - cat[0]) : count, { start: cat[0], end: cat[n - 1] }).ticks.map(value => ({ value, text: String(value) }));
       let last = -Infinity;
       for (const { value: v, text } of ticks) {
         const half = labelWidth(text, categorySize) / 2,
@@ -1007,7 +1028,8 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
     placed.length = 0;
     const indices = Array.from({ length: band.shown }, (_, i) => first + i);
     const X = (i: number) => (continuous ? scalarX(cat[i]) : x0 + band.centre(i - first));
-    const width = band.width;
+    const width = numberColumns ? Math.min(band.width, ...indices.slice(1).map(i =>
+      Math.max(1, (X(i) - X(i - 1)) * (1 - (o.padding ?? 0.2))))) : band.width;
     const stem = (x: number, y: number, bottom: number, cap: number) => {
       layer.append(
         svg('path', {
@@ -1033,7 +1055,7 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
             : angle
               ? Math.min((categoryHeight - 7) / Math.sin((angle * Math.PI) / 180), (x - 3) / Math.cos((angle * Math.PI) / 180))
               : Math.min(band.step - 2, x * 2, (c.w - x) * 2);
-        if (o.categoryTiers && labelWidth(l, categorySize) > room - 2 && l.includes(' ')) {
+        if (!angle && (o.categoryTiers || wrapCategory) && labelWidth(l, categorySize) > room - 2 && l.includes(' ')) {
           const words = l.split(' '),
             first = words.shift()!;
           layer.append(
@@ -1067,7 +1089,8 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
       for (const [tier, groups] of tiers.entries()) {
         for (let i = first; i < first + band.shown;) {
           let end = i + 1;
-          while (end < first + band.shown && groups[end] === groups[i]) end++;
+          while (end < first + band.shown && groups[end] === groups[i] &&
+              tiers.slice(tier + 1).every(parent => parent[end] === parent[i])) end++;
           const centre = (X(i) + X(end - 1)) / 2,
             y = legendBottom - catSpace - 5 - (tiers.length - 1 - tier) * (categorySize + 7);
           layer.append(
@@ -1149,7 +1172,7 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
                 ? Y(to) + (up ? size + 4 : -5)
                 : y + h / 2 + size * 0.34;
           const lx = limit(x + w / 2, labelWidth(label, size) / 2 + 1, c.w - labelWidth(label, size) / 2 - 1);
-          const shown = appendLabel(g, s, i, label, lx, baseline, 'middle', inside, inside ? w - 3 : o.fluent ? Infinity : each - 2);
+          const shown = appendLabel(g, s, i, label, lx, baseline, 'middle', inside, inside ? w - 3 : o.fluent || continuous ? Infinity : each - 2);
           if (!shown && !inside && h > size + 6 && w >= size) appendLabel(g, s, i, label, lx, y + size + 1, 'middle', true, w - 2);
         });
         click(g, o, i);
@@ -1234,6 +1257,9 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
         })
       );
       const ordered = pts.map((p, j) => ({ p, j }));
+      const important = o.scalar?.calendar && !s.labelStyle?.position && n > 10 && hasLabels(s)
+        ? lineLabelIndices(pts, limit(Math.round(span / (dataLabels.get(s)!.size * 4.8)), 3, 64))
+        : undefined;
       // Give endpoints and extrema priority in a dense set of line labels.
       const priority = (j: number) =>
         j === 0 || j === pts.length - 1 ? 3 : pts[j] && pts[j - 1] && pts[j + 1] && (pts[j]![1] - pts[j - 1]![1]) * (pts[j]![1] - pts[j + 1]![1]) > 0 ? 2 : 1;
@@ -1259,7 +1285,7 @@ export function axisChart(source: ChartData, o: BarOptions): SVGElement {
         const { format, size } = dataLabels.get(s)!,
           label = format(v),
           half = labelWidth(label, size) / 2;
-        if (o.scalar && !s.labelStyle?.position && priority(j) === 1 && n > 10) return;
+        if (important ? !important.has(j) : o.scalar && !s.labelStyle?.position && priority(j) === 1 && n > 10) return;
         const below =
           s.labelStyle?.position === 'Below' ||
           (!s.labelStyle?.position &&

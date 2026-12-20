@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   bands,
+  calendarAxis,
   chartNumber,
   chartUnit,
   dateTicks,
   linearScale,
+  lineLabelIndices,
   logScale,
   pointScale,
   ribbons,
@@ -13,6 +15,35 @@ import {
   stackValue,
   waterfallSteps,
 } from '../src/axisLayout.js';
+
+describe('expanded date hierarchy', () => {
+  it('keeps the endpoints and the largest excursion when space for labels is limited', () => {
+    expect([...lineLabelIndices([null,[1,1],[2,2],[3,18],[4,2],[5,1],null],3)]).toEqual([1,5,3]);
+    expect([...lineLabelIndices([[1,1],[2,3],[3,5],[5,9]],3)]).toEqual([0,3]);
+    expect([...lineLabelIndices([null,null],4)]).toEqual([]);
+  });
+  const serial = (year: number, month: number, day = 1) => Date.UTC(year, month - 1, day) / 86400000 + 25569;
+  it('preserves calendar gaps, not just month captions or fixed strides', () => {
+    expect(calendarAxis(['Year', 'Month'], [[2023, 12], [2024, 2]], 2)).toEqual([
+      serial(2023, 12), serial(2024, 2), serial(2024, 3), serial(2024, 4),
+    ]);
+    expect(calendarAxis(['Year', 'Quarter'], [[2022, 4], [2023, 1]], 1)).toEqual([
+      serial(2022, 10), serial(2023, 1), serial(2023, 4),
+    ]);
+    expect(calendarAxis(['Year','Quarter','Month','Day'], [[2024,1,2,28],[2024,1,2,29]], 1)).toEqual([
+      serial(2024,2,28), serial(2024,2,29), serial(2024,3,1),
+    ]);
+  });
+  it('leaves invalid, ambiguous and nonchronological data categorical', () => {
+    expect(calendarAxis(['Year','Month'], [[2024, 3], [2024, 1]])).toBeUndefined();
+    expect(calendarAxis(['Year','Month'], [[2024, 2], [2024, 2]])).toBeUndefined();
+    expect(calendarAxis(['Year','Month'], [[null, 1], [2024,2]])).toBeUndefined();
+    expect(calendarAxis(['Year','Month','Day'], [[2023,2,28], [2023,2,29]])).toBeUndefined();
+    expect(calendarAxis(['Year','Quarter','Month'], [[2023,2,1], [2023,3,9]])).toBeUndefined();
+    expect(calendarAxis(['Year','Day'], [[2023,1],[2023,2]])).toBeUndefined();
+    expect(calendarAxis(['Region','Year'], [[1,2022],[2,2023]])).toBeUndefined();
+  });
+});
 import { chartStyle } from '../src/formatVisual.js';
 import { colorOf, gradientTheme } from '../src/rules.js';
 import type { Visual } from '../src/report.js';

@@ -2,7 +2,7 @@ import { lit, paintOf, themeProperties, type Json, type Projection, type Report,
 import { fontFor, visualStyle } from './formatVisual.js';
 import { show } from './charts.js';
 import { localNumber } from './display.js';
-import type { Data } from './bind.js';
+import type { Binding, Data } from './bind.js';
 import { DateTime, type Value } from 'daxlang';
 
 type Props = Record<string, Json>;
@@ -68,6 +68,8 @@ export function tableLayout(v: Visual) {
   };
   return {
     stepped, tabular:mode === 'Tabular', rowSubtotal,
+    rowLabel:value(totals.rowSubtotalsLabel),
+    columnLabel:value(totals.columnSubtotalsLabel),
     indent:number(rows.steppedLayoutIndentation, 10),
     repeat:value(rows.repeatRowHeaders) === true,
     buttons:value(rows.showExpandCollapseButtons) !== false,
@@ -105,18 +107,26 @@ export function dataBar(x: number, limits: { min:number; max:number }, reverse: 
     `linear-gradient(to ${direction}, transparent ${base}%, ${axis} ${base}% calc(${base}% + 1px), transparent calc(${base}% + 1px)), ${bar}` : bar;
 }
 
-/** Presentation only. The backing value remains a number for export. */
-export function tableNumber(n: number, format: string | undefined, properties: Props, language?: string) {
+/** Use the same field precision for the grid and its numeric XLSX cells. */
+export function tableFormat(format:string | undefined, properties:Props) {
   let f = /^Whole Number$/i.test(format ?? '') ? '0' : format;
-  const units = number(properties.labelDisplayUnits, 1, 1, 1e12);
   const decimals = number(properties.labelPrecision, -1, -1, 15);
   if (decimals >= 0) {
     const digits = decimals === 0 ? '' : '.' + '0'.repeat(decimals);
-    f = !f || /^(general|general number|fixed)$/i.test(f) ? '0' + digits :
+    f = !f || /^(general|general number|fixed)$/i.test(f) ? '#,0' + digits :
       f.replace(/([#,0]*0)(\.[#0]+)?/g, (_,base:string)=>base + digits);
   }
+  return f;
+}
+
+export function tableNumber(n: number, format: string | undefined, properties: Props, language?: string) {
+  const f=tableFormat(format,properties);
+  const units = number(properties.labelDisplayUnits, 1, 1, 1e12);
   const suffix = (language === 'ru' ? [' тыс.',' млн',' млрд',' трлн'] : ['K','M','bn','T'])[[1e3,1e6,1e9,1e12].indexOf(units)] ?? '';
-  return localNumber(show(n/units, f),language) + suffix;
+  // Ignore floating-point noise beyond the display precision, without
+  // changing the original value stored in the workbook.
+  const displayed = f && /[0#]/.test(f) ? Number((n/units).toPrecision(15)) : n/units;
+  return localNumber(show(displayed, f),language) + suffix;
 }
 
 /** Lengths below are in report pixels. The parent canvas scales the entire table. */
@@ -124,9 +134,15 @@ export function tableStyle(v: Visual, report: Report, palette: string[]) {
   const preset = String(value(v.container?.stylePreset?.[0]?.properties?.name) ?? '*');
   const object = (key: string) => ({ ...themeProperties(report.styleThemes, v.type, key, preset), ...visualStyle(v, key) });
   const head = object('columnHeaders'), rows = object('rowHeaders'), values = object('values'), grid = object('grid');
-  const total = object('total'), rowTotal = { ...total, ...object('rowTotal') }, columnTotal = { ...total, ...object('columnTotal') };
-  const sub = object('subTotals');
-  const rowSub = { ...sub, ...v.objects?.subTotals?.find((x: Json) => x.selector?.id === 'Row')?.properties };
+  const total = object('total'), sub = object('subTotals');
+  const band = (id:string) => ({ ...sub, ...v.objects?.subTotals?.find((x: Json) => x.selector?.id === id)?.properties });
+  const rowSub = band('Row'), columnSub = band('Column');
+  // Explicit total formatting takes precedence over its axis and body.
+  const totalStyle = (name:string, axis: Props) => ({
+    fontSize:axis.fontSize ?? values.fontSize, backColor:axis.backColor,
+    ...total, ...object(name)
+  });
+  const rowTotal=totalStyle('rowTotal',rowSub), columnTotal=totalStyle('columnTotal',columnSub);
   const minimal = preset === 'Minimal', matrix = v.type === 'pivotTable';
   const fluent = /^Fluent2/i.test(report.baseTheme ?? '');
   const themeColor = (key:string, fallback:string) => {
@@ -139,6 +155,10 @@ export function tableStyle(v: Visual, report: Report, palette: string[]) {
   const ink = themeColor('foreground',fluent?'#242424':'#252423');
   const none = preset === 'None' && !fluent;
   const base = none ? 'transparent' : themeColor('background','#fff');
+  const visualBackground = v.container?.background?.[0]?.properties;
+  const label = paintOf(report.styleThemes?.at(-1)?.textClasses?.label?.color,palette) ?? ink;
+  const totalBackground = !matrix && value(visualBackground?.show)===true && !minimal
+    ? paintOf(visualBackground?.color,palette) : undefined;
   const edge = themeColor('tableAccent',fluent?'#242424':'#118dff');
   const styles = new Map<string,Props>();
   const size = number(grid.textSize,fluent?10.5:10,4,72);
@@ -169,7 +189,7 @@ export function tableStyle(v: Visual, report: Report, palette: string[]) {
       if (value(values.bandedRowHeaders) === true || value(grid.gridVertical) === false) td.style.removeProperty('background-color');
     }
     if (role === 'total') {
-      applyText(td,rowTotal);
+      applyText(td,td.tagName==='TH' && matrix && !rowTotal.applyToHeaders ? {...rowTotal,fontSize:rowTotal.fontSize ?? rows.fontSize} : rowTotal);
       if (!rowTotal.fontColor) td.style.color='var(--pv-table-total-ink)';
     }
     if (role === 'columnTotal') applyText(td,columnTotal);
@@ -199,8 +219,8 @@ export function tableStyle(v: Visual, report: Report, palette: string[]) {
     const [odd,even] = secondaryFirst ? ['Secondary','Primary'] : ['Primary','Secondary'];
     css('odd',paintOf(values['backColor'+odd],palette) ?? base);
     css('even',paintOf(values['backColor'+even],palette) ?? (preset === '*' && !fluent ? stripe : base));
-    css('odd-ink',paintOf(values['fontColor'+odd],palette) ?? ink);
-    css('even-ink',paintOf(values['fontColor'+even],palette) ?? ink);
+    css('odd-ink',paintOf(values['fontColor'+odd],palette) ?? label);
+    css('even-ink',paintOf(values['fontColor'+even],palette) ?? label);
     css('padding',padding+'px');
     css('sort-gap',Math.round(pt(head) * (fluent ? .64 : .62))+'px');
     const vertical = value(grid.gridVertical) ?? false, horizontal = value(grid.gridHorizontal) ?? (minimal || (!matrix && (preset !== 'None' || !!grid.imageHeight)));
@@ -214,7 +234,7 @@ export function tableStyle(v: Visual, report: Report, palette: string[]) {
     css('img',number(grid.imageHeight,75,10,600)+'px');
     css('row-bg',paintOf(rows.backColor,palette) ?? base);
     css('head-bg',paintOf(head.backColor,palette) ?? base);
-    css('total-bg',paintOf(rowTotal.backColor,palette) ?? (none ? 'transparent' : '#fff'));
+    css('total-bg',paintOf(rowTotal.backColor,palette) ?? totalBackground ?? base);
     css('ink',ink);
     css('total-ink',fluent ? ink : report.baseTheme ? '#252423' : '#333333');
     if (!rows.fontColor && !values.fontColorPrimary && none) css('row-ink','#605e5c');
@@ -303,6 +323,8 @@ export function separateTools(tools: HTMLElement) {
   if (!tools.classList.contains('pv-header-tools')) return;
   const scroll = tools.closest('.pv-scroll');
   tools.classList.remove('pv-header-tools');
+  tools.style.removeProperty('position');
+  tools.style.removeProperty('top');
   scroll?.before(tools);
 }
 
@@ -324,7 +346,7 @@ export function alignTableTools(table: HTMLTableElement) {
     const scroll = table.parentElement, inner = scroll?.parentElement;
     if (!scroll || !inner || !inner.classList.contains('pv-inner') ||
         !inner.parentElement?.classList.contains('pv-v') || inner.closest('.pv-narrow') ||
-        inner.parentElement.querySelector(':scope > .pv-title') || table.classList.contains('pv-fluent-table')) return;
+        inner.parentElement.querySelector(':scope > .pv-title') || inner.querySelector('.pv-fluent-tools')) return;
     const tools = inner.querySelector<HTMLElement>('.pv-tabletools');
     if (!tools || tools.querySelector('[disabled],.pv-export-error') || tools.contains(document.activeElement)) return;
     separateTools(tools);
@@ -350,10 +372,17 @@ export function alignTableTools(table: HTMLTableElement) {
       const height = first.offsetHeight;
       tools.classList.add('pv-header-tools');
       cell.prepend(tools);
+      // A decorative shape can overlap the top few pixels of a tall header.
+      // Keep the slot inside the same cell, below such a hit target.
+      if (height>48) {
+        tools.style.position='relative';
+        tools.style.top=Math.floor((height-24)/2)+'px';
+      }
       const action = tools.getBoundingClientRect(), text = range.getBoundingClientRect();
-      if (scroll.scrollWidth <= scroll.clientWidth && first.offsetHeight <= height+1 &&
+      const hit = document.elementFromPoint(action.x+action.width/2,action.y+action.height/2);
+      if ((!hit || tools.contains(hit)) && scroll.scrollWidth <= scroll.clientWidth && first.offsetHeight <= height+1 &&
           text.right + 2*scale <= action.left && action.right <= bounds.right+1 &&
-          action.bottom <= bounds.bottom+1) return;
+          action.bottom <= cell.getBoundingClientRect().bottom+1) return;
       separateTools(tools);
     }
   });
@@ -393,4 +422,43 @@ export function matrixColumnLayout(data: Data & {details?: Data}, parents:Value[
     groups.push({label,parent,count:slots.length-start});
   }
   return {slots,groups,truncated};
+}
+
+/** Binding returns group fields, then measures, then visual calculations.
+ * Captions are not identifiers: two date hierarchies can both say 'Year'. */
+export function tableProjection(fields: Projection[], binding: Pick<Binding,'columnOf'|'expressionOf'>) {
+  const order = [
+    ...fields.filter(p=>binding.columnOf(p.field)),
+    ...fields.filter(p=>binding.expressionOf(p.field)),
+    ...fields.filter(p=>p.field.kind==='calc'),
+  ];
+  return { positions:order.map(p=>fields.indexOf(p)), refs:order.map(p=>p.ref) };
+}
+
+export function fallbackTableFormat(p:Projection | undefined,b:Pick<Binding,'col'>) {
+  if (p?.defaultFormat) return p.defaultFormat;
+  const field=p?.field;
+  if (field?.kind==='agg') {
+    const type=b.col({table:field.table,column:field.name})?.type;
+    if (type==='decimal' || type==='double' || field.fn===1) return '#,0.00';
+  }
+  return field?.kind==='measure' || field?.kind==='calc' ? '#,0.00' : undefined;
+}
+
+
+/** Preserve author captions. Localize only an implicit aggregation label. */
+export function tableField(p:Projection, b:Pick<Binding,'col'>, language?:string):Projection {
+  const f=p.field;
+  if (f.kind!=='agg' && f.kind!=='column') return p;
+  const col=b.col({table:f.table,column:f.name});
+  if (f.kind==='column' && !p.format && !col?.format && (col?.type==='double' || col?.type==='decimal')) {
+    return {...p, format:'#,0.00'};
+  }
+  if (f.kind==='agg' && !p.explicitLabel && language==='ru') {
+    if (f.fn===0 && p.label==='Sum of '+f.name) return {...p,label:'Сумма '+f.name};
+    if (p.label===f.name && col?.type==='string' && (f.fn===3 || f.fn===4)) {
+      return {...p,label:(f.fn===3?'Первые ':'Последние ')+f.name};
+    }
+  }
+  return p;
 }

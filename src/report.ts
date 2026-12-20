@@ -8,7 +8,7 @@ export type FieldExpr =
   /** A visual calculation: a formula over the visual's own rows, such as RUNNINGSUM([Sales]). */
   | { kind: 'calc'; name: string; expression: string }
   | { kind: 'other' };
-export interface Projection { field: FieldExpr; format?: string; ref: string; label: string; active?: boolean }
+export interface Projection { field: FieldExpr; format?: string; defaultFormat?: string; ref: string; label: string; explicitLabel?: boolean; active?: boolean }
 export type Json = any;
 export interface Filter { field: FieldExpr; type: string; where: Json[]; from: Record<string, string>; sub?: { by: FieldExpr; desc: boolean; n: number } }
 export interface Visual {
@@ -59,7 +59,7 @@ function readInteractions(entries: Json): Interaction[] {
   });
 }
 export interface Page { interactions?:Interaction[]; name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string; backgroundOpacity?: number; /** The page colour as written (literal or theme colour). */ paint?: Json; backdrop?: { name: string; sizing: string; opacity: number }; kind: 'page' | 'tooltip' | 'drillthrough'; /** Fields a drillthrough page takes from the page it is reached from. */ drill: FieldExpr[] }
-export interface Report { shapeMaps?: Map<string,Uint8Array>; bookmarks: Bookmark[]; pages: Page[]; filters: Filter[]; theme: string[]; baseTheme?: string; styleThemes?: Json[]; images: Map<string, Uint8Array>; /** Custom visual packages by visual type. */ custom: Map<string, Uint8Array> }
+export interface Report { shapeMaps?: Map<string,Uint8Array>; bookmarks: Bookmark[]; pages: Page[]; filters: Filter[]; theme: string[]; baseTheme?: string; dataFilterActions?: boolean; styleThemes?: Json[]; images: Map<string, Uint8Array>; /** Custom visual packages by visual type. */ custom: Map<string, Uint8Array> }
 
 /** Merge the raw theme properties in increasing order of specificity.
  * State-specific rules ($id) must not leak into the default appearance. */
@@ -230,6 +230,7 @@ export function readReport(files: Map<string, Uint8Array>): Report | undefined {
     return parsed.get(key);
   };
   report.baseTheme = styles?.themeCollection?.baseTheme?.name;
+  report.dataFilterActions = styles?.settings?.defaultFilterActionIsDataFilter === true;
   report.styleThemes = [...new Set([base, own])].flatMap(k => k ? [readTheme(k)] : []).filter(Boolean);
   applyChartDefaults(report, report.styleThemes);
   for (const key of new Set(candidates)) {
@@ -272,14 +273,25 @@ function fromLayout(j: Json): Report | undefined {
           const select = new Map<string, FieldExpr>((q?.Select ?? []).map((x: Json) => [x.Name, fieldOf(x, from)]));
           const roles: Record<string, Projection[]> = {};
           const captions = new Map<string,string>();
+          // Layout keeps the effective number format separately from the
+          // field definition. Look it up by queryRef, never by caption.
+          const selects = parseJson(v.dataTransforms)?.selects;
+          const transforms = new Map<string,Json>();
+          for (const entry of Array.isArray(selects) ? selects : []) {
+            if (typeof entry?.queryName === 'string') transforms.set(entry.queryName,entry);
+          }
           if (/^(tableEx|table|pivotTable)$/.test(sv?.visualType ?? '')) {
-            const selects = parseJson(v.dataTransforms)?.selects;
-            for (const p of Array.isArray(selects) ? selects : []) if (typeof p.displayName === 'string') captions.set(p.queryName,p.displayName);
+            for (const p of transforms.values()) if (typeof p.displayName === 'string') captions.set(p.queryName,p.displayName);
             for (const p of q?.Select ?? []) if (p.Aggregation && typeof p.NativeReferenceName === 'string' && !captions.has(p.Name)) captions.set(p.Name,p.NativeReferenceName);
           }
           for (const [r, list] of Object.entries<Json>(sv?.projections ?? {})) roles[r] = (list ?? []).map((x: Json) => {
             const field = select.get(x.queryRef) ?? { kind: 'other' as const };
-            return { active: x.active, ...(typeof x.format === 'string' && x.format ? {format:x.format} : {}), field, ref: x.queryRef ?? '', label: sv.columnProperties?.[x.queryRef]?.displayName ?? captions.get(x.queryRef) ?? labelOf(field, x.queryRef ?? '') };
+            const override = sv.columnProperties?.[x.queryRef], transform = transforms.get(x.queryRef);
+            const format = [override?.formatString,x.format,transform?.format].find(f=>typeof f==='string' && f.length);
+            const numeric = transform?.type?.underlyingType === 259;
+            return { active:x.active, ...(format ? {format} : {}), ...(numeric ? {defaultFormat:'#,0.00'} : {}),
+              ...(typeof override?.displayName === 'string' ? {explicitLabel:true} : {}),
+              field, ref:x.queryRef ?? '', label:override?.displayName ?? captions.get(x.queryRef) ?? labelOf(field,x.queryRef ?? '') };
           });
           return {
             id: c.name ?? String(v.id ?? ''), type: sv?.visualType ?? (c.singleVisualGroup ? 'group' : 'unknown'),
@@ -395,7 +407,9 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
         const pos = v.position ?? {}, sv = v.visual, roles: Record<string, Projection[]> = {};
         for (const [r, s] of Object.entries<Json>(sv?.query?.queryState ?? {})) roles[r] = (s?.projections ?? []).map((x: Json) => {
           const field = fieldOf(x.field);
-          return { active: x.active, ...(typeof x.format === 'string' && x.format ? {format:x.format} : {}), field, ref: x.queryRef ?? '', label: x.displayName ?? labelOf(field, x.queryRef ?? '') };
+          return { active: x.active, ...(typeof x.format === 'string' && x.format ? {format:x.format} : {}),
+            ...(typeof x.displayName === 'string' ? {explicitLabel:true} : {}),
+            field, ref: x.queryRef ?? '', label: x.displayName ?? labelOf(field, x.queryRef ?? '') };
         });
         visuals.push({
           id: v.name ?? k, type: sv?.visualType ?? (v.visualGroup ? 'group' : 'unknown'),

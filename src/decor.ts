@@ -44,12 +44,12 @@ export function frameShadow(shadow: Json, palette: string[], scale: number) {
   const preset = lower(shadow.preset);
   const directions: Record<string, number> = { right:0, bottomright:45, bottom:90, bottomleft:135,
     left:180, topleft:225, top:270, topright:315 };
-  const angle = num(shadow.angle, directions[preset] ?? 90) * Math.PI / 180;
-  const distance = num(shadow.shadowDistance, preset === 'center' ? 0 : 3) * scale;
+  const angle = num(shadow.angle, directions[preset] ?? 45) * Math.PI / 180;
+  const distance = num(shadow.shadowDistance, preset === 'center' ? 0 : 10) * scale;
   const x = Math.round(Math.cos(angle) * distance * 100) / 100;
   const y = Math.round(Math.sin(angle) * distance * 100) / 100;
   const color = withOpacity(paintOf(shadow.color, palette) ?? '#000000', shadow.transparency ?? 70);
-  return (inner ? 'inset ' : '') + [x,y,Math.max(0,num(shadow.shadowBlur,4))*scale,num(shadow.shadowSpread,0)*scale].map(px).join(' ') + ' ' + color;
+  return (inner ? 'inset ' : '') + [x,y,Math.max(0,num(shadow.shadowBlur,10))*scale,num(shadow.shadowSpread,3)*scale].map(px).join(' ') + ' ' + color;
 }
 
 /** The visual container is separate from a button or shape's own fill and outline. */
@@ -60,14 +60,25 @@ export function frameStyle(v: Visual, report: Report, palette: string[], scale: 
   const fluent = /^fluent/i.test(report.baseTheme ?? '');
   const surface = !plain && !/^(cardVisual|advancedSlicerVisual|slicer|azureMap)$/.test(v.type);
   const visible = scalar(bg.show) ?? ((fluent ? surface : !plain) || !!bg.color);
-  const color = visible ? paintOf(bg.color,palette) ?? '#ffffff' : undefined;
+  const color = visible ? paintOf(bg.color,palette) ?? themePaint(report,'background','#ffffff') : undefined;
   const showBorder = scalar(border.show) ?? (fluent && surface && visible);
+  const shadow=props('dropShadow');
+  shadow.color ??= themePaint(report,'foreground','#252423');
   return {
-    color, background:color && withOpacity(color,bg.transparency), overlayBorder:!plain && !fluent,
+    color, background:color && withOpacity(color,bg.transparency), overlayBorder:!plain && !fluent && !/^(cardVisual|advancedSlicerVisual)$/.test(v.type),
     radius:showBorder ? px(Math.max(0,num(border.radius,fluent ? 8 : 0))*scale) : '0px',
-    border:showBorder ? px(Math.max(0,num(border.width,1))*scale) + ' solid ' + (paintOf(border.color,palette) ?? (fluent ? '#e6e6e6' : '#777777')) : '',
-    shadow:frameShadow(props('dropShadow'),palette,scale),
+    border:showBorder ? px(Math.max(0,num(border.width,1))*scale) + ' solid ' + (paintOf(border.color,palette) ?? (fluent ? '#e6e6e6' : '#000000')) : '',
+    shadow:frameShadow(shadow,palette,scale),
   };
+}
+
+/** Modern base themes declare image padding explicitly. Author themes and
+ * per-visual overrides may replace individual sides even on older images. */
+export function imagePadding(v:Visual,report:Report,scale:number) {
+  const pad={...themeProperties(report.styleThemes,v.type,'padding',presetOf(v)),...stateProperties(v.container?.padding)};
+  const pic=stateProperties(v.objects?.image);
+  const fallback=pic.sourceFile || pic.sourceField || /^fluent/i.test(report.baseTheme??'') ? 0 : 5;
+  return ['top','right','bottom','left'].map(side=>px(Math.max(0,num(pad[side],fallback))*scale)).join(' ');
 }
 
 export function imageFit(mode: unknown) {
@@ -139,6 +150,14 @@ export function renderTextbox(box: HTMLElement, v: Visual, report: Report, scale
       if (st.fontStyle === 'italic') span.style.fontStyle = 'italic';
       if (/^#[0-9a-f]{6}$/i.test(st.color ?? '')) span.style.color = st.color;
       line.append(span);
+    }
+    if (list) {
+      // Each list item uses its first run's type size. With mixed-size
+      // bullets, a fixed indent on the parent shifts wrapped lines.
+      list.style.paddingInlineStart='0';
+      const size=(line.firstElementChild as HTMLElement | null)?.style.fontSize;
+      if(size)line.style.fontSize=size;
+      line.style.marginInlineStart='1.5em';
     }
     if (!line.textContent) line.append(document.createElement('br'));
     (list ?? editor).append(line);
@@ -222,7 +241,12 @@ export function drawShape(box: HTMLElement, v: Visual, options: DecorOptions) {
     const base=100-Math.min(50,50*v.h/Math.max(1,v.w));
     box.style.clipPath='polygon(0 25%,'+base+'% 25%,'+base+'% 0,100% 50%,'+base+'% 100%,'+base+'% 75%,0 75%)';
   }
-  else if (s.radius) box.style.borderRadius=px(s.radius);
+  else if (s.kind==='pill') box.style.borderRadius=px(Math.min(v.w,v.h)*options.scale/2);
+  else if (s.kind==='rectanglerounded' || s.kind==='tabroundtopcorners') {
+    const curve=num(stateProperties(v.objects?.shape).rectangleRoundedCurve,25);
+    const radius=px(Math.min(v.w,v.h)*Math.min(50,curve)/100*options.scale);
+    box.style.borderRadius=s.kind==='tabroundtopcorners'?radius+' '+radius+' 0 0':radius;
+  } else if (s.radius) box.style.borderRadius=px(s.radius);
 }
 
 /** A style preset supplies the initial state even when the PBIX does not
@@ -242,16 +266,20 @@ export function actionStyle(v: Visual, options: DecorOptions, state = 'default')
   const fillOn = scalar(fill.show) ?? (fluent && !transparent);
   const fillColor = paint(fill.fillColor, options) ?? (fluent && !isOutline ? accent : '#ffffff');
   const kind = lower(shape.tileShape);
-  const edge = num(shape.roundEdge ?? outline.roundEdge,fluent ? 4 : 0);
+  const edge = kind==='rectanglerounded' ? Math.min(v.w,v.h)*clamp(num(shape.rectangleRoundedCurve,25))/100
+    : num(shape.roundEdge ?? outline.roundEdge,fluent ? 4 : 0);
   const round = kind === 'pill' ? 1000 : Math.min(v.w/2,v.h/2,Math.max(0,edge));
-  const lineOn = scalar(outline.show) ?? (isOutline || (!fluent && !!v.objects?.outline));
+  // Legacy blank buttons have a frame. An active glyph (back, custom
+  // picture, reset, etc.) is frameless unless the author enables it.
+  const hasIcon = scalar(icon.show)!==false && !!icon.shapeType && lower(icon.shapeType)!=='blank';
+  const lineOn = scalar(outline.show) ?? (isOutline || (!fluent && !hasIcon));
   const stroke = lineOn ? clamp(num(outline.weight,fluent ? 1 : 3)) * scale : 0;
   const fillImage = reportImage(fill.image);
   const fg = fluent && !text.fontColor ? fillOn && !isOutline ? '#ffffff' : '#242424' : color;
   return { fluent, icon, text, label, kind, round, stroke, fg, fillImage:fillOn && fillImage ? options.image(fillImage) : undefined,
     fit:imageFit(scalar(fill.image?.image?.scaling)), opacity:1-clamp(num(fill.transparency,0))/100,
-    background:fillOn && !fillImage ? withOpacity(fillColor,fill.transparency) : 'transparent',
-    outline:withOpacity(paint(outline.lineColor,options) ?? (fluent ? '#d1d1d1' : '#777777'),outline.transparency),
+    background:fillOn && !fillImage ? withOpacity(fillColor,fill.transparency ?? (fluent?0:50)) : 'transparent',
+    outline:withOpacity(paint(outline.lineColor,options) ?? (fluent ? '#d1d1d1' : '#605e5c'),outline.transparency),
     shape:scalar(icon.show)===false ? '' : lower(icon.shapeType),
     iconColor:withOpacity(paint(icon.lineColor,options) ?? fg,icon.lineTransparency),
     line:clamp(num(icon.lineWeight,fluent ? 2 : 3),0,20),
@@ -449,4 +477,95 @@ export function plainTitle(box: HTMLElement, v: Visual, options: DecorOptions): 
   box.classList.add('pv-decor-stack');
   box.append(label,body);
   return body;
+}
+
+function themePaint(report:Report,role:string,fallback:string) {
+  return report.styleThemes?.map(t=>paintOf(t[role],report.theme)).filter(Boolean).at(-1)??fallback;
+}
+
+/** Navigator tiles are sized before the corner, glow and shadow insets. */
+export function navigatorShape(kind:string,w:number,h:number,curve?:number) {
+  if(kind==='pentagon') {
+    const shoulder=h*(1-Math.cos(Math.PI*2/5))/2;
+    const inset=w*(1-Math.cos(Math.PI*3/10))/2;
+    return {path:'M '+w/2+' 0 L '+w+' '+shoulder+' L '+(w-inset)+' '+h+' L '+inset+' '+h+' L 0 '+shoulder+' Z',padX:inset,padTop:shoulder,radius:0};
+  }
+  const radius=Math.min(w/2,h/2,(curve??25)*Math.min(w,h)/100);
+  if(kind==='tabcuttopcorners') {
+    return {path:'M '+radius+' 0 H '+(w-radius)+' L '+w+' '+radius+' V '+h+' H 0 V '+radius+' Z',padX:radius/2,padTop:radius/2,radius:0};
+  }
+  const round=kind==='rectanglerounded'?radius:kind==='pill'?Math.min(w,h)/2:0;
+  return {path:'',padX:round*(1-Math.SQRT1_2),padTop:0,radius:round};
+}
+
+export function styleNavigator(v:Visual,row:HTMLElement,report:Report,scale:number,columns:number) {
+  if (/^fluent/i.test(report.baseTheme??'') || !row.children.length) return;
+  const read=(key:string,state='default')=>stateProperties(v.objects?.[key],state);
+  const gap=num(read('layout').cellPadding,10),shape=read('shape'),kind=lower(shape.tileShape);
+  const shadow=read('shadow'),glow=read('glow');
+  const margin=scalar(shadow.show)?9:scalar(glow.show)?8:0;
+  const border=stateProperties(v.container?.border);
+  const inset=scalar(border.show) ? Math.ceil(num(border.radius,0)*(1-Math.SQRT1_2))+num(border.width,1) : 0;
+  const rows=Math.ceil(row.children.length/columns);
+  const w=Math.max(1,Math.floor((v.w-2*inset-gap*(columns-1))/columns)-2*margin);
+  const h=Math.max(1,Math.floor((v.h-2*inset-gap*(rows-1))/rows)-2*margin);
+  const metrics=navigatorShape(kind,w,h,num(shape.rectangleRoundedCurve,25));
+  const foreground=themePaint(report,'firstLevelElements',themePaint(report,'foreground','#252423'));
+  const background=themePaint(report,'background','#fff');
+  const stroke=paintOf(shadow.color??glow.color,report.theme)??(scalar(glow.show)?report.theme[0]:'#000');
+  row.classList.remove('pv-navtabs');
+  row.style.gap=px((gap+margin*2)*scale);
+  row.style.padding=px(margin*scale);
+  row.style.gridTemplateColumns='repeat('+columns+',minmax(0,'+px(w*scale)+'))';
+  row.style.gridAutoRows=px(h*scale);
+  const state=(key:string,selected:boolean)=>selected
+    ? stateProperties(v.objects?.[key]?.filter((x:Json)=>!x.selector||x.selector.id==='selected'),'selected')
+    : read(key);
+  for (const button of row.querySelectorAll<HTMLElement>('.pv-tile')) {
+    const selected=button.getAttribute('aria-pressed')==='true';
+    const fill=state('fill',selected),text=state('text',selected),outline=state('outline',selected),accent=read('accentBar');
+    const color=scalar(fill.show)===false?'transparent':withOpacity(paintOf(fill.fillColor,report.theme)??(selected?foreground:background),fill.transparency);
+    const line=scalar(outline.show)===false?'none':paintOf(outline.lineColor,report.theme)??foreground;
+    const width=num(outline.weight,1);
+    button.style.cssText='display:flex;position:relative;align-items:center;justify-content:center;text-align:center;white-space:normal;border:none;background:transparent;overflow:visible;line-height:normal';
+    if (margin) button.style.filter='drop-shadow(0 '+px(scalar(shadow.show)?scale:0)+' '+px(4*scale)+' '+withOpacity(stroke||'#000',scalar(glow.show)?30:65)+')';
+    button.style.padding=px(metrics.padTop*scale)+' '+px(metrics.padX*scale)+' 0';
+    if (metrics.path) {
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 '+w+' '+h);
+      svg.setAttribute('preserveAspectRatio','none');
+      svg.setAttribute('aria-hidden','true');
+      svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      const path=document.createElementNS(svg.namespaceURI,'path');
+      path.setAttribute('d',metrics.path);
+      path.setAttribute('stroke',line);
+      path.setAttribute('stroke-width',String(width));
+      path.setAttribute('fill',color);
+      svg.append(path);
+      button.prepend(svg);
+    } else {
+      button.style.borderRadius=px(metrics.radius*scale);
+      button.style.backgroundColor=color;
+      if (line!=='none' && width) button.style.boxShadow='inset 0 0 0 '+px(width*scale)+' '+line;
+    }
+    if (scalar(accent.show)===true) {
+      const bar=document.createElement('span');
+      bar.style.cssText='position:absolute;pointer-events:none';
+      const side=lower(accent.position)||'left';
+      const size=px(num(accent.width,2)*scale);
+      if(side==='top'||side==='bottom'){ bar.style.inset=side==='top'?'0 0 auto':'auto 0 0';bar.style.height=size; }
+      else {bar.style.inset=side==='right'?'0 0 0 auto':'0 auto 0 0';bar.style.width=size;}
+      bar.style.backgroundColor=paintOf(accent.color,report.theme)??foreground;
+      button.prepend(bar);
+    }
+    const caption=document.createElement('span');
+    caption.textContent=button.textContent;
+    for(const child of [...button.childNodes]) if(child.nodeType===Node.TEXT_NODE)child.remove();
+    caption.style.cssText='position:relative;overflow:hidden;max-height:100%;max-width:100%;text-overflow:ellipsis;font-weight:400';
+    caption.style.color=paintOf(text.fontColor,report.theme)??(selected&&scalar(fill.show)!==false?background:foreground);
+    caption.style.fontSize=px(pt(text.fontSize,10)*scale);
+    fontFor(caption,scalar(text.fontFamily));
+    if(scalar(text.bold))caption.style.fontWeight='700';
+    button.append(caption);
+  }
 }

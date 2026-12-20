@@ -216,7 +216,7 @@ async function verifyCorporate(page,create){
 
 async function verify(){
   fs.mkdirSync(out,{recursive:true})
-  const server=await preview({root,preview:{host:'127.0.0.1',port:0,open:false}})
+  const server=await preview({root,build:{outDir:process.env.PBIX_DIST || 'dist'},preview:{host:'127.0.0.1',port:0,open:false}})
   const origin='http://127.0.0.1:'+server.httpServer.address().port
   let browser
   try{

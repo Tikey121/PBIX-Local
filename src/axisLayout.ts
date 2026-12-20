@@ -175,6 +175,67 @@ export function chartNumber(max: number, fmt: string | undefined, lang = 'en', s
 const day = 86400000,
   epoch = 25569;
 const daysOf = (y: number, m: number) => Date.UTC(y, m, 1) / day + epoch;
+
+/** Allocate a limited number of labels to the ends and the most prominent
+ * changes in a continuous line. Never change the points in the line itself. */
+export function lineLabelIndices(points: (readonly [number, number] | null)[], limit: number) {
+  const visible = points.flatMap((point, i) => point ? [i] : []);
+  if (visible.length <= limit) return new Set(visible);
+  const selected = new Set<number>();
+  if (!visible.length || limit <= 0) return selected;
+  selected.add(visible[0]);
+  if (limit === 1) return selected;
+  selected.add(visible[visible.length - 1]);
+  type Segment = { a: number; b: number; position: number; distance: number };
+  const ranges: Segment[] = [];
+  function add(a: number, b: number) {
+    if (b <= a + 1) return;
+    const [x0, y0] = points[visible[a]]!, [x1, y1] = points[visible[b]]!;
+    let distance = 0, position = a;
+    for (let k = a + 1; k < b; k++) {
+      const [x, y] = points[visible[k]]!;
+      const gap = Math.abs(y - y0 - (y1 - y0) * (x - x0) / (x1 - x0 || 1));
+      if (gap > distance) { distance = gap; position = k; }
+    }
+    if (distance > 0.5) ranges.push({ a, b, position, distance });
+  }
+  add(0, visible.length - 1);
+  while (selected.size < limit && ranges.length) {
+    const best = ranges.reduce((x, y) => x.distance >= y.distance ? x : y);
+    ranges.splice(ranges.indexOf(best), 1);
+    selected.add(visible[best.position]);
+    add(best.a, best.position);
+    add(best.position, best.b);
+  }
+  return selected;
+}
+
+/** Convert expanded levels of an automatic calendar to a continuous axis.
+ * Sort-by values supply month and quarter numbers independent of locale.
+ * Preserve real gaps and advance forecast points by calendar periods. */
+export function calendarAxis(levels: string[], rows: (number | null)[][], forecastCount = 0): number[] | undefined {
+  if (!/^Year\/(?:Quarter(?:\/Month)?|Month)(?:\/Day)?$/.test(levels.join('/')) || rows.length < 2) return;
+  const qi = levels.indexOf('Quarter'), mi = levels.indexOf('Month'), di = levels.indexOf('Day');
+  if (di >= 0 && mi < 0) return;
+  const result: number[] = [];
+  for (const fields of rows) {
+    if (fields.length !== levels.length || fields.some(x => !Number.isInteger(x))) return;
+    const y = fields[0]!, quarter = qi >= 0 ? fields[qi]! : 1;
+    const month = mi >= 0 ? fields[mi]! : (quarter - 1) * 3 + 1;
+    const date = di >= 0 ? fields[di]! : 1;
+    if (y < 100 || y > 9999 || month < 1 || month > 12 || date < 1 || date > 31) return;
+    if (qi >= 0 && Math.ceil(month / 3) !== quarter) return;
+    const value = daysOf(y, month - 1) + date - 1;
+    if (value >= daysOf(y, month) || (result.length && value <= result[result.length - 1])) return;
+    result.push(value);
+  }
+  const last = result[result.length - 1], anchor = new Date((last - epoch) * day);
+  for (let i = 1; i <= forecastCount; i++) {
+    result.push(di >= 0 ? last + i : daysOf(anchor.getUTCFullYear(), anchor.getUTCMonth() + i * (mi >= 0 ? 1 : 3)));
+  }
+  return result;
+}
+
 export function dateTicks([lo, hi]: Extent, count: number, lang = 'en') {
   const low = new Date((lo - epoch) * day);
   const days = (hi - lo) / Math.max(1, count);
