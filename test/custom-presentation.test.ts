@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { frameDocument, visualStrings, type Field, type Package } from '../src/custom.js';
-import { barCells, isTextFilter, remotePictures } from '../src/customPresentation.js';
+import { barCells, isTextFilter, remotePictures, withholdPictures } from '../src/customPresentation.js';
 import type { Data } from '../src/bind.js';
 import type { Visual } from '../src/report.js';
 
@@ -56,4 +56,18 @@ describe('Grouped table fallback',()=>{
     expect(barCells({...base,rows:[...base.rows,base.rows[0]]})).toBeUndefined();
     expect(barCells({...base,rows:[...base.rows,['South','A',-1]]})).toBeUndefined();
   });
+});
+
+it('holds image fields until consent, without changing other data or the model',()=>{
+  const source=['https://allowed.test/a.png','https://other.test/b.jpg','data:image/png;base64,AA==','http://plain.test/x.gif',null];
+  const image={role:'ReferenceImageUrl',type:'string',measure:false,label:'Picture',values:source};
+  const label={...image,role:'ReferenceName'};
+  const ask=withholdPictures([image,label],new Set(['allowed.test']));
+  expect([...ask]).toEqual(['other.test']);
+  expect(image.values[0]).toBe(source[0]);
+  expect(image.values[1]).toMatch(/^data:image/);
+  expect(image.values[2]).toBe(source[2]);
+  expect(image.values[3]).toMatch(/^data:image/);
+  expect(image.values[4]).toBeNull();
+  expect(label.values[1]).toBe('https://other.test/b.jpg');
 });

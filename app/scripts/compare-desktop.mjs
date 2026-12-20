@@ -20,6 +20,9 @@ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:
 async function create(offline,errors) {
   const p=await browser.newPage({offline, viewport:{width:1640,height:1100}})
   p.on('pageerror',err=>errors.push(err.message))
+  p.on('request',r=>{
+    if(/^https?:/.test(r.url()) && (offline || !r.url().startsWith(origin+'/')))errors.push('Unapproved image or resource request')
+  })
   await p.route(/^https?:/,r=>{
     if(!offline && r.request().url().startsWith(origin+'/'))return r.continue()
     errors.push('External request')

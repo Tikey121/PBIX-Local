@@ -73,11 +73,17 @@ try {
   await page.getByRole('button', { name: 'Open file', exact: true }).waitFor()
   await page.locator('input[type=file][accept]').setInputFiles(path.join(samples, 'store-sales.pbix'))
   await page.getByText('$22M', { exact: true }).waitFor({ timeout: 60_000 })
-  await page.getByText('Jan', { exact: true }).first().waitFor({ timeout: 60_000 })
+  // SVG ticks also carry a nested <title>. Assert the painted text node.
+  const visibleJanuary = () => page.waitForFunction(() =>
+    [...document.querySelectorAll('.pv-stage svg text')].some(t =>
+      t.firstChild?.nodeType === Node.TEXT_NODE && t.firstChild.textContent === 'Jan' &&
+      t.getBoundingClientRect().width > 0 && getComputedStyle(t).visibility === 'visible'),
+    null, {timeout:60000})
+  await visibleJanuary()
   await page.getByRole('tab', { name: 'Data', exact: true }).click()
   await page.locator('.pv-table').first().waitFor({ timeout: 30_000 })
   await page.getByRole('tab', { name: 'Report', exact: true }).click()
-  await page.getByText('Jan', { exact: true }).first().waitFor({ timeout: 30_000 })
+  await visibleJanuary()
   await page.screenshot({ path: path.join(root, 'test-output', 'portable-report.png') })
 
   const result = {

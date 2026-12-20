@@ -78,6 +78,22 @@ export function dataView(fields: Field[], rows: number, objects: Json, seriesRol
 // The host side, run inside the frame before the visual's own code.
 const HOST = String.raw`
 (function () {
+  // An optional worker in an embedded editor must not load any code.
+  // Mirror the asynchronous failure of a worker refused by the frame
+  // policy. Some packages instantiate the editor even in read-only mode.
+  class UnavailableWorker extends EventTarget {
+    constructor() {
+      super();
+      this.timer = setTimeout(() => {
+        const event = new ErrorEvent('error', {message:'Workers are unavailable in this visual.'});
+        this.dispatchEvent(event);
+        if (typeof this.onerror === 'function') this.onerror(event);
+      }, 0);
+    }
+    postMessage() {}
+    terminate() { clearTimeout(this.timer); }
+  }
+  Object.defineProperty(window, 'Worker', {value:UnavailableWorker});
   var noop = function () {};
   function stub(name) { return new Proxy(function () { return stub(name); }, { get: function (t, k) { if (k === 'then') return undefined; if (k === Symbol.toPrimitive) return function () { return ''; }; return stub(k); }, apply: function () { return stub(name); } }); }
   function id(key) { return { key: key, getKey: function () { return key; }, getSelector: function () { return { key: key }; }, getSelectorsByColumn: function () { return {}; }, equals: function (o) { return o && o.key === key; }, includes: function (o) { return o && o.key === key; }, hasIdentity: function () { return true; } }; }
@@ -177,7 +193,7 @@ export function frameDocument(p: Package, guid: string, palette: string[], extra
   const img = ['data:', 'blob:', ...imageHosts.map(x => `https://${x}`)].join(' ');
   const resources=visualStrings(p,language);
   const json=(x:unknown)=>JSON.stringify(x).replace(/</g,'\\u003c');
-  const csp = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src ${img}; font-src data:; media-src data: blob:`;
+  const csp = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; worker-src 'none'; img-src ${img}; font-src data:; media-src data: blob:`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;height:100%;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;font-size:12px;background:transparent}#v{position:absolute;inset:0}${esc(p.css)}</style></head><body><div id="v"></div>`
     + `<script>window.__palette=${json(palette)};window.__guid=${json(guid)};window.__visualLocale=${json(resources.locale)};window.__visualStrings=${json(resources.strings)};${esc(HOST)}</script>${extra ? `<script>${esc(extra)}</script>` : ''}<script>${esc(p.js)}</script><script>${esc(BOOT)}</script></body></html>`;
 }

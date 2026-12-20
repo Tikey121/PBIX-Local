@@ -154,6 +154,13 @@ try{
    await ready(p)
    assert.ok((await p.locator('.pv-period-label').innerText()).includes('02.12.2025'))
  })
+ await verify('Power BI Visuals',15,async p=>{
+   const deneb=p.frameLocator('iframe[title*="Deneb" i]')
+   await deneb.locator('svg path').first().waitFor({state:'attached'})
+   assert.ok(await deneb.locator('svg path').count()>20)
+   assert.ok((await deneb.locator('body').innerText()).includes('Units by Month'))
+   assert.equal(await p.locator('.pv-stage .pv-warn').count(),0)
+ })
  await verify('Power BI Visuals',16,async p=>{
    assert.ok((await p.locator('.pv-stage').innerText()).includes('Government ($52,504,261)'))
  })

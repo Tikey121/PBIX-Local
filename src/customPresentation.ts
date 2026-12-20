@@ -134,3 +134,24 @@ export function barTable(data:Data,language:string) {
   host.append(caption,scroll);
   return host;
 }
+/** Keep unapproved web image addresses outside the extension frame. The host
+ * offers the opt-in before any browser request, even for mixed local/remote sets. */
+export function withholdPictures(fields: Field[], allowed: ReadonlySet<string>) {
+  const requested = new Set<string>();
+  const empty = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+  for (const field of fields) {
+    if (!/imageurl$/i.test(field.role)) continue;
+    field.values=field.values.map(value=>{
+      if (typeof value!=='string' || !/^https?:\/\//i.test(value)) return value;
+      try {
+        const url=new URL(value);
+        if (url.protocol==='https:' && !url.username && !url.password) {
+          if (allowed.has(url.host)) return value;
+          requested.add(url.host);
+        }
+      } catch { /* The extension cannot use malformed image addresses. */ }
+      return empty;
+    });
+  }
+  return requested;
+}

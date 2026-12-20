@@ -1,4 +1,4 @@
-import { barTable, formatTextFilter, isTextFilter, remotePictures } from './customPresentation.js';
+import { barTable, formatTextFilter, isTextFilter, remotePictures, withholdPictures } from './customPresentation.js';
 import { influencePanel } from './influencePanel.js';
 import { embeddedMap, mapSource } from './shapeMap.js';
 import { partChart, type Part } from './partChart.js';
@@ -1404,13 +1404,31 @@ class View {
         return {missed:d.missed,cut:d.truncated};
       }
     }
+    const blocked = withholdPictures(fields, this.allowed.images);
     const series = p.capabilities?.dataViewMappings?.[0]?.categorical?.values?.group?.by;
     const view = dataView(fields, d.rows.length, plainObjects(v.objects, this.colors()), series, p.capabilities?.dataViewMappings?.[0]);
     const frame = h('iframe', { class: 'pv-frame', sandbox: 'allow-scripts', title: p.name, referrerpolicy: 'no-referrer' }) as HTMLIFrameElement;
     frame.style.width = `${w}px`;
     frame.style.height = `${ht}px`;
     let settled = false, note: HTMLElement | undefined, extra = '';
-    const blocked = new Set<string>();
+    const showBlocked = () => {
+      note?.remove();
+      note = this.onlineNote(fill(this.s.webPictures, { hosts: [...blocked].join(', ') }), this.s.loadPictures, async () => {
+        if (!(await this.askOnline('images', [...blocked]))) return;
+        // Every visual on the page may use the same sites.
+        this.redrawPage?.();
+      });
+      note.classList.add('pv-online-over');
+      // Keep the chart's controls and card descriptions usable. The
+      // existing permission prompt still lists every requested host.
+      if (/^(CardBrowser|ClusterMap)/i.test(v.type)) {
+        note.title=note.textContent ?? '';
+        note.style.cssText='position:absolute;left:5px;right:auto;bottom:3px;max-width:55%;padding:0';
+        const message=note.querySelector('span');
+        if (message) message.hidden=true;
+      }
+      box.append(note);
+    };
     const listen = (e: MessageEvent) => {
       if (e.source !== frame.contentWindow || !e.data?.pv) return;
       if (e.data.pv === 'ready') frame.contentWindow!.postMessage({ pv: 'data', dataView: view, viewport: { width:w, height:ht } }, '*');
@@ -1422,22 +1440,7 @@ class View {
         try { host = new URL(String(e.data.url)).host; } catch { return; }
         if (this.allowed.images.has(host) || blocked.has(host)) return;
         blocked.add(host);
-        note?.remove();
-        note = this.onlineNote(fill(this.s.webPictures, { hosts: [...blocked].join(', ') }), this.s.loadPictures, async () => {
-          if (!(await this.askOnline('images', [...blocked]))) return;
-          // Every visual on the page may use the same sites.
-          this.redrawPage?.();
-        });
-        note.classList.add('pv-online-over');
-        // Keep the chart's controls and card descriptions usable. The
-        // existing permission prompt still lists every requested host.
-        if (/^(CardBrowser|ClusterMap)/i.test(v.type)) {
-          note.title=note.textContent ?? '';
-          note.style.cssText='position:absolute;left:5px;right:auto;bottom:3px;max-width:55%;padding:0';
-          const message=note.querySelector('span');
-          if (message) message.hidden=true;
-        }
-        box.append(note);
+        showBlocked();
       }
       else if (e.data.pv === 'select') {
         // A click in the visual filters the page by its first category.
@@ -1452,6 +1455,7 @@ class View {
     window.addEventListener('message', listen);
     this.frames.push(() => window.removeEventListener('message', listen));
     box.append(frame);
+    if (blocked.size) showBlocked();
     void (async () => {
       extra = (needsJQuery(p) ? (await import('./vendor/jquery.js')).default : '') + '\n' + (needsLodash(p) ? (await import('./vendor/lodash.js')).default : '');
       if (this.alive) frame.srcdoc = frameDocument(p, v.type, this.colors(), extra, [...this.allowed.images], this.o.language);
