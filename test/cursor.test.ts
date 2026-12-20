@@ -21,3 +21,12 @@ it('resolves the saved measure reference after a display-name change', async () 
   expect(result.errors).toEqual([undefined, undefined]);
   expect(result.values).toEqual([[2/15,2],[4/15,3],[9/15,6.5]]);
 });
+
+it('uses explicit visual calculation formats in the grid and export dataset', () => {
+  const b = new Binding({ tables: [], relationships: [], measures: [] } as unknown as PbixModel);
+  const v = { type:'tableEx', roles:{ Values:[
+    { ref:'select', label:'Share', field:{kind:'calc', name:'Share', expression:'0.25'}, format:'0.00%' }
+  ] } } as unknown as import('../src/report.js').Visual;
+  const d = b.data(v,[],['Values'],new Ctx(),[]);
+  expect(d.measures[0].format).toBe('0.00%');
+});

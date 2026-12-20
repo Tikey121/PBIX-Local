@@ -8,7 +8,7 @@ export type FieldExpr =
   /** A visual calculation: a formula over the visual's own rows, such as RUNNINGSUM([Sales]). */
   | { kind: 'calc'; name: string; expression: string }
   | { kind: 'other' };
-export interface Projection { field: FieldExpr; ref: string; label: string; active?: boolean }
+export interface Projection { field: FieldExpr; format?: string; ref: string; label: string; active?: boolean }
 export type Json = any;
 export interface Filter { field: FieldExpr; type: string; where: Json[]; from: Record<string, string>; sub?: { by: FieldExpr; desc: boolean; n: number } }
 export interface Visual {
@@ -226,7 +226,7 @@ function fromLayout(j: Json): Report | undefined {
           const roles: Record<string, Projection[]> = {};
           for (const [r, list] of Object.entries<Json>(sv?.projections ?? {})) roles[r] = (list ?? []).map((x: Json) => {
             const field = select.get(x.queryRef) ?? { kind: 'other' as const };
-            return { active: x.active, field, ref: x.queryRef ?? '', label: sv.columnProperties?.[x.queryRef]?.displayName ?? labelOf(field, x.queryRef ?? '') };
+            return { active: x.active, ...(typeof x.format === 'string' && x.format ? {format:x.format} : {}), field, ref: x.queryRef ?? '', label: sv.columnProperties?.[x.queryRef]?.displayName ?? labelOf(field, x.queryRef ?? '') };
           });
           return {
             id: c.name ?? String(v.id ?? ''), type: sv?.visualType ?? (c.singleVisualGroup ? 'group' : 'unknown'),
@@ -338,7 +338,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
         const pos = v.position ?? {}, sv = v.visual, roles: Record<string, Projection[]> = {};
         for (const [r, s] of Object.entries<Json>(sv?.query?.queryState ?? {})) roles[r] = (s?.projections ?? []).map((x: Json) => {
           const field = fieldOf(x.field);
-          return { active: x.active, field, ref: x.queryRef ?? '', label: x.displayName ?? labelOf(field, x.queryRef ?? '') };
+          return { active: x.active, ...(typeof x.format === 'string' && x.format ? {format:x.format} : {}), field, ref: x.queryRef ?? '', label: x.displayName ?? labelOf(field, x.queryRef ?? '') };
         });
         visuals.push({
           id: v.name ?? k, type: sv?.visualType ?? (v.visualGroup ? 'group' : 'unknown'),

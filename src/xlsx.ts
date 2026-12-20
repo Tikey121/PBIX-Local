@@ -114,6 +114,7 @@ export function excelFormat(format: string | undefined, value: Value | undefined
   if (value instanceof DateTime && /^(G|General|General Date)$/i.test(f)) return 'dd.mm.yyyy hh:mm:ss';
   if (/^(G|General|General Number)$/i.test(f)) return 'General';
   if (/^Percent(age)?$/i.test(f)) return '0.00%';
+  if (/^Whole Number$/i.test(f)) return '0';
   if (/^Standard$/i.test(f)) return '#,##0.00';
   if (/^Fixed$/i.test(f)) return '0.00';
   if (/^Scientific$/i.test(f)) return '0.00E+00';

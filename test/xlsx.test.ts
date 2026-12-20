@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import { DateTime } from 'daxlang';
 import { expect, it } from 'vitest';
 import { EN } from '../src/strings.js';
-import { tableXlsx } from '../src/xlsx.js';
+import { excelFormat, tableXlsx } from '../src/xlsx.js';
 import { Workbook, cell } from '../src/workbook.js';
 
 it('stops between compressed batches when cancelled', async () => {
@@ -66,4 +66,9 @@ it('keeps the entire Excel limit and rejects longer text instead of truncating i
   expect(sheet.getCell('A1').value).toBe(text);
   expect(sheet.getRow(1).height).toBe(409);
   expect(() => cell('A1', text+'x', 0)).toThrow(/32,767/);
+});
+
+it('translates the Whole Number format used in Revenue Opportunities', () => {
+  expect(excelFormat('Whole Number',57.5025)).toBe('0');
+  expect(excelFormat('0.00%',.25)).toBe('0.00%');
 });

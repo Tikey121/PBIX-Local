@@ -324,16 +324,16 @@ export class Binding {
       let list = (v.roles[r] ?? []).filter(p => this.columnOf(p.field));
       if (opts.levels !== undefined) list = list.slice(0, opts.levels);
       for (const p of list) { const ref = this.columnOf(p.field)!; const c = this.col(ref);
-        groups.push({ label: p.label, ref, format: c?.format ?? (c?.type === 'int' ? '0' : undefined), category: c?.category }); }
+        groups.push({ label: p.label, ref, format: p.format ?? c?.format ?? (c?.type === 'int' ? '0' : undefined), category: c?.category }); }
     }
     const aliases: string[] = [];
     for (const r of roles) for (const p of v.roles[r] ?? []) {
       const expression = this.expressionOf(p.field);
-      if (expression) { aliases.push(p.ref.slice(p.ref.indexOf(".")+1)); measures.push({ label: p.label, role: r, format: this.formatOf(p.field), category: this.categoryOf(p.field) }); exprs.push({ name: p.label, expression }); }
+      if (expression) { aliases.push(p.ref.slice(p.ref.indexOf(".")+1)); measures.push({ label: p.label, role: r, format: p.format ?? this.formatOf(p.field), category: this.categoryOf(p.field) }); exprs.push({ name: p.label, expression }); }
     }
     // Visual calculations come after the measures, worked out over the rows below.
-    const calcs: { label: string; expression: string; role: string }[] = [];
-    for (const r of roles) for (const p of v.roles[r] ?? []) if (p.field.kind === 'calc') calcs.push({ role:r, label: p.label, expression: p.field.expression });
+    const calcs: { label: string; expression: string; role: string; format?: string }[] = [];
+    for (const r of roles) for (const p of v.roles[r] ?? []) if (p.field.kind === 'calc') calcs.push({ role:r, format:p.format, label: p.label, expression: p.field.expression });
     let missed = 0;
     const extra = after.map(f => ({ f, expression: this.expressionOf(f.field) })).filter(x => x.expression);
     missed += after.length - extra.length;
@@ -370,7 +370,7 @@ export class Binding {
       const done = visualCalcs(groups.map(g => g.label), [...measures, ...helpers.map(h=>({label:h.name}))].map(m => m.label), inputs, calcs, aliases);
       for (const h of helpers) if (h.index != null && res.errors[nm+extra.length+h.index]) throw new DaxError(res.errors[nm+extra.length+h.index]!);
       rows = rows.map((r, i) => [...r.slice(0, groups.length + nm), ...done.values[i]!, ...r.slice(groups.length + nm)]);
-      calcs.forEach((c, k) => measures.push({ label: c.label, role: c.role, error: done.errors[k] }));
+      calcs.forEach((c, k) => measures.push({ label: c.label, role: c.role, format:c.format, error: done.errors[k] }));
       res.errors.splice(nm, 0, ...done.errors);
     }
     const w = groups.length + measures.length;
