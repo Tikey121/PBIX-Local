@@ -1,3 +1,4 @@
+import { Workbook, cell, type ExportProgress } from './workbook.js';
 import { DateTime, type Value } from 'daxlang';
 import type { Data } from './bind.js';
 import { show } from './charts.js';
@@ -24,93 +25,73 @@ export interface TableXlsxOptions {
   strings: Strings;
 }
 
-const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const HEAD = 'FF176B3A', HEAD_TEXT = 'FFFFFFFF', STRIPE = 'FFF3F6FA';
 
-/** A formatted, self-contained workbook. ExcelJS is loaded only when an export is requested. */
-export async function tableXlsx(o: TableXlsxOptions): Promise<Blob> {
-  const excel = await import('exceljs');
-  const Workbook = excel.Workbook ?? excel.default?.Workbook;
-  const book = new Workbook();
-  book.creator = 'PBIX Local — Tikey121';
-  book.created = new Date();
-  book.modified = new Date();
-  const s = o.strings, d = o.data;
+export async function tableXlsx(o: TableXlsxOptions & ExportProgress): Promise<Blob> {
+  o.signal?.throwIfAborted();
+  const book = new Workbook(), s = o.strings, d = o.data;
   const infoName = sheetName(s.exportFilterSheet);
-  const sheet = book.addWorksheet(sheetName(o.metadata.visual || s.exportDataSheet, infoName), {
-    views: [{ state: 'frozen', ySplit: 1, showGridLines: false }],
-    properties: { defaultRowHeight: 20 },
-  });
   const heads = [
     ...d.groups.map((g, i) => ({ label: g.label, i, format: g.format, measure: -1 })),
     ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, format: m.format, measure: i })),
   ];
   heads.sort((a, b) => o.order.indexOf(a.label) - o.order.indexOf(b.label));
-  // ExcelJS propagates a column style to every existing cell, so establish
-  // defaults before adding rows with measure-specific formats.
-  heads.forEach((x, i) => {
-    const sample = d.rows.find(row => row[x.i] != null)?.[x.i];
-    const column = sheet.getColumn(i + 1);
-    column.numFmt = excelFormat(x.format, sample);
-    column.alignment = { vertical: 'middle', horizontal: typeof sample === 'number' || sample instanceof DateTime ? 'right' : 'left' };
-  });
-  const header = sheet.addRow(heads.map(x => x.label));
-  header.height = 28;
-  header.eachCell(cell => {
-    cell.font = { bold: true, color: { argb: HEAD_TEXT }, size: 11 };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: HEAD } };
-    cell.alignment = { vertical: 'middle', horizontal: 'left' };
-    cell.border = { bottom: { style: 'thin', color: { argb: HEAD } } };
-  });
-  const widths = heads.map(x => Math.min(45, Math.max(10, x.label.length + 3)));
-  d.rows.forEach((row, ri) => {
-    const excelRow = sheet.addRow(heads.map(x => excelValue(row[x.i])));
-    heads.forEach((x, ci) => {
-      const format = x.measure >= 0 ? o.formatOf(x.measure, row) : x.format;
-      // Column defaults carry the common style; only dynamic formats and rules need cell styles.
-      if (format !== x.format) excelRow.getCell(ci + 1).numFmt = excelFormat(format, row[x.i]);
-      if (o.paint && o.refOf(x.label)) {
-        const td = document.createElement('td');
-        o.paint(td, o.refOf(x.label), row, x.i);
-        const back = color(td.style.backgroundColor) || color(td.style.backgroundImage);
-        const font = color(td.style.color);
-        if (back || font) {
-          const cell = excelRow.getCell(ci + 1);
-          if (back) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: back } };
-          if (font) cell.font = { color: { argb: font } };
-        }
-      }
-      if (ri < 1000) {
-        const text = show(row[x.i], format);
-        widths[ci] = Math.min(45, Math.max(widths[ci]!, Math.min(45, text.length + 3)));
-      }
-    });
-  });
-  widths.forEach((width, i) => { sheet.getColumn(i + 1).width = width; });
-  if (heads.length) sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, d.rows.length + 1), column: heads.length } };
 
-  const info = book.addWorksheet(infoName, { views: [{ showGridLines: false }] });
-  info.columns = [{ width: 28 }, { width: 105 }];
-  const add = (name: string, value: string | number | Date) => {
-    const row = info.addRow([name, value]);
-    row.getCell(1).font = { bold: true, color: { argb: HEAD } };
-    row.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: STRIPE } };
-    row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
-    row.height = 22;
-    return row;
-  };
+  const columns = heads.map(x => {
+    const ref = o.refOf(x.label);
+    const sample = d.rows.find(row => row[x.i] != null)?.[x.i];
+    const style = book.styles.id(excelFormat(x.format, sample));
+    let width = Math.min(45, Math.max(10, x.label.length + 3));
+    for (let i = 0; i < Math.min(1000, d.rows.length); i++) {
+      const row = d.rows[i];
+      const f = x.measure >= 0 ? o.formatOf(x.measure, row) : x.format;
+      width = Math.min(45, Math.max(width, show(row[x.i], f).length + 3));
+    }
+    return { ...x, ref, style, width };
+  });
+  const td = o.paint ? document.createElement('td') : undefined;
+  await book.sheet(sheetName(o.metadata.visual || s.exportDataSheet, infoName), columns.map(c => c.width), d.rows.length+1, 1, (i, refs) => {
+    if (!i) return columns.map((c,k) => cell(refs[k]+'1', c.label, book.header)).join('');
+    const row = d.rows[i-1];
+    let out = '';
+    for (let k=0; k<columns.length; k++) {
+      const c = columns[k], value = row[c.i];
+      const format = c.measure >= 0 ? o.formatOf(c.measure, row) : c.format;
+      let back, font;
+      if (td && c.ref && o.paint) {
+        td.style.cssText = '';
+        td.replaceChildren();
+        o.paint(td, c.ref, row, c.i);
+        back = color(td.style.backgroundColor) || color(td.style.backgroundImage);
+        font = color(td.style.color);
+      }
+      const style = back || font || format !== c.format ? book.styles.id(excelFormat(format, value), back, font) : c.style;
+      out += cell(refs[k]+(i+1), excelValue(value), style);
+    }
+    return out;
+  },o);
+  const entries: [string, string | number | Date][] = [];
+  const add = (name: string, value: string | number | Date) => entries.push([name,value]);
   add(s.exportSource, o.metadata.source);
   add(s.exportPage, o.metadata.page);
   add(s.exportVisual, o.metadata.visual);
-  const exported = add(s.exportDate, new Date());
-  exported.getCell(2).numFmt = 'yyyy-mm-dd hh:mm:ss';
+  add(s.exportDate, new Date());
   add(s.exportRows, d.rows.length);
   if (o.metadata.truncated) add(s.exportLimit, s.exportLimitReached);
   add(s.exportSelection, o.metadata.picks.length ? o.metadata.picks.join('\n') : s.exportNone);
   if (!o.metadata.filters.length) add(s.exportActiveFilters, s.exportNone);
   for (const { scope, filter } of o.metadata.filters) add(scope, filterText(filter));
-  const buffer = await book.xlsx.writeBuffer();
-  return new Blob([buffer as BlobPart], { type: XLSX_MIME });
+
+  const labelStyle = book.styles.id('General','FFF3F6FA','FF176B3A',true);
+  const textStyle = book.styles.id('General','','',false,true);
+  const dateStyle = book.styles.id('yyyy-mm-dd hh:mm:ss');
+  await book.sheet(infoName,[28,105],entries.length,0,i => {
+    const [name,value] = entries[i];
+    return cell('A'+(i+1),name,labelStyle) + (value instanceof Date
+      ? cell('B'+(i+1),value.getTime()/86400000+25569,dateStyle)
+      : cell('B'+(i+1),value,textStyle));
+  },{},false);
+  o.signal?.throwIfAborted();
+  return book.finish();
 }
 
 function excelValue(v: Value): string | number | boolean | null {

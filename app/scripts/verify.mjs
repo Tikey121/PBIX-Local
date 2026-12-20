@@ -93,6 +93,15 @@ async function confirmHtml(page, lang, target) {
 
 export async function verifyTables(page, prefix) {
   await open(page, sample('supply-chain'))
+  let cancelledDownloads = 0
+  const onDownload = () => cancelledDownloads++
+  page.on('download', onDownload)
+  await page.locator('.pv-xlsx').click()
+  await page.locator('.pv-progress button').click()
+  await page.locator('.pv-progress').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => !document.querySelector('.pv-xlsx')?.disabled)
+  assert.equal(cancelledDownloads, 0)
+  page.off('download', onDownload)
   const rows = await workbook(page, 52268, prefix + '-all')
   const expected = rows.filter(row => row[2] === 'France' && row[3] === 'High')
   assert.equal(expected.length, 970)
@@ -148,6 +157,15 @@ async function verify() {
     await page.locator('input[type=file][accept]').setInputFiles(sample('store-sales'))
     await page.getByText('$22.1M', { exact: true }).waitFor()
     await checkStoreState(page)
+    let interrupted = 0
+    const onDownload = () => interrupted++
+    page.on('download', onDownload)
+    await page.locator('.export-button').click()
+    await page.locator('dialog .button-primary').click()
+    await page.locator('.pv-progress button').click()
+    await page.locator('.pv-progress').waitFor({ state: 'detached' })
+    assert.equal(interrupted, 0)
+    page.off('download',onDownload)
     const store = path.join(out, 'store-sales-interactive.html')
     await confirmHtml(page, 'en', store)
     assert.ok(fs.readFileSync(store, 'utf8').includes(fs.readFileSync(sample('store-sales')).toString('base64')))

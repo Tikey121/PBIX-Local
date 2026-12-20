@@ -1,4 +1,4 @@
-import template from './assets/export-template.html?raw'
+import type { beginExport } from 'pbixview'
 import type { Language } from './i18n'
 import type { OpenedFile } from './EngineView'
 
@@ -18,18 +18,25 @@ function safeJsonString(value: string) {
     .replace(/\u2029/g, '\\u2029')
 }
 
-export async function exportInteractiveHtml(opened: OpenedFile, language: Language) {
-  const base64 = toBase64(opened.bytes)
-  const html = template
-    .replaceAll('%%PBIX_BASE64%%', base64)
+export async function exportInteractiveHtml(opened: OpenedFile, language: Language, task: ReturnType<typeof beginExport>) {
+  const { default: template } = await import('./assets/export-template.html?raw')
+  const parts = template.split('%%PBIX_BASE64%%')
+  if (parts.length !== 2) throw new Error('Invalid HTML template')
+  const prepare = (part: string) => part.replaceAll('%%PBIX_LANGUAGE%%', language)
     .replaceAll('%%PBIX_NAME%%', () => safeJsonString(opened.name))
-    .replaceAll('%%PBIX_LANGUAGE%%', language)
-
-  if (['%%PBIX_BASE64%%', '%%PBIX_NAME%%', '%%PBIX_LANGUAGE%%'].some((placeholder) => html.includes(placeholder))) {
-    throw new Error('Unresolved export placeholder')
+  const chunks: BlobPart[] = [prepare(parts[0])]
+  // Multiples of three allow concatenation of independently encoded blocks.
+  const block = 3 * 128 * 1024
+  for (let start = 0; start < opened.bytes.length; start += block) {
+    task.signal.throwIfAborted()
+    const end = Math.min(start + block, opened.bytes.length)
+    chunks.push(new Blob([toBase64(opened.bytes.subarray(start, end))]))
+    task.progress(end, opened.bytes.length)
+    await new Promise(resolve => setTimeout(resolve, 0))
   }
-
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+  task.signal.throwIfAborted()
+  chunks.push(prepare(parts[1]))
+  const blob = new Blob(chunks, { type: 'text/html;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   const baseName = opened.name.replace(/\.(pbix|pbit|pbip|zip)$/i, '') || 'PBIX-report'

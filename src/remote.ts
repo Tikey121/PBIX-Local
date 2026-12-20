@@ -61,7 +61,7 @@ export class Remote {
       if (this.pending.get(p.key)) this.pending.delete(p.key);
       if (m.cancelled) { p.fail(new Error('cancelled')); return; }
       // Big answers (a whole table as CSV) are handed over once, not kept.
-      if (p.key.startsWith('csv\u0001')) this.once.set(p.key, m.value); else this.keep(p.key, m.failed !== undefined ? { failed: m.failed, dax: !!m.dax } : m.value);
+      if (m.failed === undefined && (p.key.startsWith('csv') || (p.key.startsWith('data') && ((m.value as { rows?: unknown[] })?.rows?.length ?? 0) > 4000))) this.once.set(p.key, m.value); else this.keep(p.key, m.failed !== undefined ? { failed: m.failed, dax: !!m.dax } : m.value);
       p.done(undefined);
     };
   }
@@ -105,7 +105,7 @@ export class Remote {
   /** The data seen changed (a role): nothing known so far holds. */
   reset(message: unknown) {
     this.cancel();
-    this.cache.clear();
+    this.cache.clear(); this.once.clear();
     this.w.postMessage(message);
   }
 

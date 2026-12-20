@@ -19,9 +19,14 @@ function loadEmbeddedReport(): OpenedFile | null {
   const name = window.__PBIX_EXPORT__?.name
   if (!encoded || !name || encoded.startsWith('%%PBIX_')) return null
   try {
-    const binary = atob(encoded.trim())
-    const bytes = new Uint8Array(binary.length)
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+    const base = encoded.trim()
+    const bytes = new Uint8Array(base.length / 4 * 3 - (base.endsWith('==') ? 2 : base.endsWith('=') ? 1 : 0))
+    let offset = 0
+    for (let start = 0; start < base.length; start += 524288) {
+      const binary = atob(base.slice(start, start + 524288))
+      for (let index = 0; index < binary.length; index++) bytes[offset++] = binary.charCodeAt(index)
+    }
+    document.getElementById('pbix-report-data')?.remove()
     return { bytes, name, size: bytes.length }
   } catch {
     return null

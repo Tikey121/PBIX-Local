@@ -1,4 +1,5 @@
 const CSS = `
+.pv-progress{position:fixed;z-index:2147483646;left:50%;bottom:48px;transform:translateX(-50%);display:flex;align-items:center;gap:14px;background:#09252e;color:white;border-radius:10px;padding:12px 16px;font:600 13px system-ui;box-shadow:0 4px 24px #0003;max-width:95vw}.pv-progress progress{width:min(22vw,200px);accent-color:#cfdc40}.pv-progress button{border:1px solid #b8d7dd;border-radius:6px;background:transparent;color:white;padding:5px 10px;cursor:pointer}
 .pv-root{--pv-bg:#fff;--pv-fg:#222;--pv-dim:#666;--pv-line:#ddd;--pv-soft:#f4f5f7;--pv-accent:#1a66c2;display:flex;flex-direction:column;height:100%;min-height:0;color:var(--pv-fg);background:var(--pv-bg);font:13px/1.4 system-ui,sans-serif}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .pv-root{--pv-bg:#1c1d20;--pv-fg:#e8e8ea;--pv-dim:#a3a5ab;--pv-line:#3a3c42;--pv-soft:#26282c;--pv-accent:#7ab4ff}}
 :root[data-theme=dark] .pv-root{--pv-bg:#1c1d20;--pv-fg:#e8e8ea;--pv-dim:#a3a5ab;--pv-line:#3a3c42;--pv-soft:#26282c;--pv-accent:#7ab4ff}

@@ -3,6 +3,17 @@ import { DateTime } from 'daxlang';
 import { expect, it } from 'vitest';
 import { EN } from '../src/strings.js';
 import { tableXlsx } from '../src/xlsx.js';
+import { Workbook, cell } from '../src/workbook.js';
+
+it('stops between compressed batches when cancelled', async () => {
+  const book = new Workbook(), controller = new AbortController();
+  let count = 0;
+  await expect(book.sheet('Data',[15],200000,0,i => {
+    count++;
+    return cell('A'+(i+1),i,0);
+  }, { signal: controller.signal, progress: () => controller.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+  expect(count).toBeLessThan(200000);
+});
 
 async function exportBook(visual: string, filterSheet = 'Filters') {
   const blob = await tableXlsx({

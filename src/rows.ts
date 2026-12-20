@@ -50,3 +50,14 @@ export function tableCsv(model: Model, name: string): string {
   if (buf.length) parts.push(`${buf.join('\r\n')}\r\n`);
   return parts.join('');
 }
+
+export function csvPart(model: Model, name: string, first: number, count: number) {
+  const table = tableOf(model, name);
+  const quote = (x: unknown) => {
+    const s = x == null ? '' : String(x);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const lines = first ? [] : ['\uFEFF' + table.columns.map(c => quote(c.name)).join(',')];
+  for (const row of tableRows(model, name, -1, false, first, first + count)) lines.push(row.map(quote).join(','));
+  return { total: table.rows, text: lines.join('\r\n') + '\r\n' };
+}

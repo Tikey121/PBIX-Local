@@ -12,7 +12,8 @@ import { fieldOf, lit, paintOf, slicerFilter, type Bookmark, type Filter, type L
 import type { PbixTable } from './model.js';
 import { forecast } from './forecast.js';
 import { askModel } from './qna.js';
-import { tableCsv, tableRows, tableSizes } from './rows.js';
+import { csvPart, tableRows, tableSizes } from './rows.js';
+import { beginExport } from './progress.js';
 import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
@@ -187,7 +188,8 @@ class View {
   private missedNote = h('p');
   constructor(private readonly root: HTMLElement, private readonly s: Strings, private readonly o: PbixViewOptions, private readonly sourceName: string) {}
 
-  destroy() { this.alive = false; clearTimeout(this.relayout); this.stop(); this.remote?.destroy(); for (const f of this.frames.splice(0)) f(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
+  private exporting?: ReturnType<typeof beginExport>;
+  destroy() { this.exporting?.cancel(); this.alive = false; clearTimeout(this.relayout); this.stop(); this.remote?.destroy(); for (const f of this.frames.splice(0)) f(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
 
   translate = () => {};
   private focused?: { v: Visual; page: Page; title?: string };
@@ -1834,7 +1836,8 @@ class View {
   /** Export every row under this visual's current context, not just the 500 rows drawn on screen. */
   private async exportTableXlsx(v: Visual, page: Page, ctx: Ctx, after: Filter[], applied: VisualFilters, button: HTMLButtonElement) {
     const b = this.binding;
-    if (!b || button.disabled) return;
+    if (!b || button.disabled || this.exporting) return;
+    const task = this.exporting = beginExport(this.root, 'Excel', this.s.cancelExport);
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     button.textContent = this.s.exportPreparing;
@@ -1850,6 +1853,7 @@ class View {
       });
       const proj = Object.values(v.roles).flat(), rules = this.cellRules(v);
       const d = await this.away(() => b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 1_000_000, extra: rules.extra }));
+      task.signal.throwIfAborted();
       if (d.missed || (after.length && d.truncated)) throw new Error(this.s.exportIncomplete);
       const error = d.measures.find(m => m.error)?.error;
       if (error) throw new Error(fill(this.s.formulaFailed, { why: error }));
@@ -1858,17 +1862,21 @@ class View {
       const heads = [...d.groups, ...d.measures].map(x => refOf(x.label));
       const visual = v.title || this.s.exportDataSheet;
       const blob = await tableXlsx({
+        signal: task.signal, progress: task.progress,
         data: d, order: proj.map(x => x.label), refOf,
         formatOf: (measure, row) => this.fmtOf(d, measure, row),
         paint: this.painter(rules, d, d.extra, ref => heads.indexOf(ref)),
         metadata: { source: this.sourceName, page: page.title, visual, filters, picks, truncated: d.truncated },
         strings: this.s,
       });
-      if (this.alive) this.download(`${page.title} - ${visual}`.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx', blob);
+      if (this.alive && !task.signal.aborted) this.download(`${page.title} - ${visual}`.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx', blob);
     } catch (e) {
+      if (task.signal.aborted) return;
       const message = fill(this.s.exportFailed, { why: (e as Error).message });
       button.parentElement?.append(h('span', { class: 'pv-small pv-warn pv-export-error', role: 'alert' }, message));
     } finally {
+      task.close();
+      this.exporting = undefined;
       if (this.alive) {
         button.disabled = false;
         button.removeAttribute('aria-busy');
@@ -1878,10 +1886,27 @@ class View {
   }
 
   private async exportCsv(t: PbixTable) {
-    const b = this.binding;
-    let text: string;
-    try { text = b ? await this.away(() => b.off('csv', [t.name], () => tableCsv(b.engine.model, t.name))) : tableCsv(this.file.model!, t.name); } catch (e) { this.body.prepend(h('p', { class: 'pv-msg pv-warn' }, (e as Error).message)); return; }
-    this.download(`${t.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`, new Blob([text], { type: 'text/csv' }));
+    if (this.exporting) return;
+    const b = this.binding, task = this.exporting = beginExport(this.root, 'CSV', this.s.cancelExport);
+    try {
+      const parts: Blob[] = [];
+      const count = Math.max(100, Math.floor(32000 / Math.max(1,t.columns.length)));
+      for (let first = 0; ; first += count) {
+        task.signal.throwIfAborted();
+        const chunk = b ? await this.away(() => b.off('csvPart', [t.name,first,count], () => csvPart(b.engine.model,t.name,first,count)))
+          : csvPart(this.file.model!,t.name,first,count);
+        parts.push(new Blob([chunk.text]));
+        task.progress(Math.min(first+count,chunk.total),chunk.total);
+        await new Promise(resolve => setTimeout(resolve,0));
+        if (first+count >= chunk.total) break;
+      }
+      if (!task.signal.aborted) this.download(t.name.replace(/[\\/:*?"<>|]/g,'_')+'.csv',new Blob(parts,{type:'text/csv'}));
+    } catch (e) {
+      if (!task.signal.aborted) this.body.prepend(h('p', { class: 'pv-msg pv-warn',role:'alert' }, (e as Error).message));
+    } finally {
+      task.close();
+      this.exporting = undefined;
+    }
   }
 
   private download(name: string, blob: Blob) {

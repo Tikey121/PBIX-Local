@@ -4,7 +4,7 @@ import { Binding } from './bind.js';
 import type { PbixFile } from './file.js';
 import { keyInfluencers } from './influencers.js';
 import { packFile } from './open.js';
-import { tableCsv, tableRows, tableSizes } from './rows.js';
+import { csvPart, tableCsv, tableRows, tableSizes } from './rows.js';
 import { fromPlain, toPlain } from './remote.js';
 
 interface Call { call: number; gen: number; op: string; args: unknown[] }
@@ -24,6 +24,7 @@ const ops: Record<string, (b: Binding, a: any[]) => unknown> = {
   rows: (b, a) => tableRows(b.engine.model, a[0], a[1], a[2], a[3], a[4]),
   sizes: b => tableSizes(b.engine.model),
   csv: (b, a) => tableCsv(b.engine.model, a[0]),
+  csvPart: (b, a) => csvPart(b.engine.model, a[0], a[1], a[2]),
   role: () => roleError,
 };
 

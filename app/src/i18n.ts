@@ -3,6 +3,7 @@ import type { Strings } from 'pbixview'
 export type Language = 'ru' | 'en'
 
 export const RU: Partial<Strings> = {
+  cancelExport: 'Отменить экспорт',
   layoutUnavailable: 'Не удалось прочитать макет отчёта. Данные доступны, экспорт HTML отключён.',
   protectedFile: 'Файл зашифрован. Откройте его в Power BI с учётной записью, у которой есть доступ.',
   invalidProject: 'Не удалось открыть проект. Выберите папку или ZIP с одним проектом PBIP, включая отчёт и его модель.',

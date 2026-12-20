@@ -1,3 +1,4 @@
+import { beginExport } from 'pbixview'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import PbixWorker from 'pbixview/worker?worker'
 import {
@@ -34,6 +35,7 @@ function App() {
   const [exporting, setExporting] = useState(false)
   const [notice, setNotice] = useState<keyof ShellStrings | ''>('')
   const [ready, setReady] = useState<OpenedFile | null>(null)
+  const htmlTask = useRef<ReturnType<typeof beginExport> | null>(null)
   const request = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const folderRef = useRef<HTMLInputElement>(null)
@@ -90,6 +92,7 @@ function App() {
   }
 
   const closeFile = useCallback(() => {
+    htmlTask.current?.cancel()
     request.current++
     setReading(false)
     setReady(null)
@@ -100,14 +103,18 @@ function App() {
 
   const exportHtml = async () => {
     if (!opened || ready !== opened || reading || exporting) return
+    const task = beginExport(shellRef.current!, 'HTML', t.cancel)
+    htmlTask.current = task
     setExporting(true)
     setNotice('')
     try {
-      await exportInteractiveHtml(opened, language)
+      await exportInteractiveHtml(opened, language, task)
       setNotice('exportReady')
     } catch {
-      setNotice('exportFailed')
+      if (!task.signal.aborted) setNotice('exportFailed')
     } finally {
+      task.close()
+      htmlTask.current = null
       setExporting(false)
     }
   }
@@ -175,7 +182,7 @@ function App() {
               </button>
             </>
           )}
-          <button className="button button-primary open-button" type="button" onClick={chooseFile} disabled={reading} aria-label={opened ? t.openAnother : t.open}>
+          <button className="button button-primary open-button" type="button" onClick={chooseFile} disabled={reading || exporting} aria-label={opened ? t.openAnother : t.open}>
             {reading ? <LoaderCircle className="spin" size={17} /> : <FolderOpen size={17} />}
             <span>{opened ? t.openAnother : t.open}</span>
           </button>
