@@ -1,3 +1,4 @@
+import {checkInteractions} from './verify-go-filters.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,17 +13,17 @@ const out=path.join(root,'test-output')
 const samples=process.env.PBIX_SAMPLES||path.resolve(root,'..','samples')
 const forbidden=/HIDE_|\.372619|pbix-report-data|__PBIX_EXPORT__|DATATABLE\(|\.pbix\b|\.pbit\b|\.pbip\b|\.bim\b/i
 const dlg=p=>p.locator('dialog.go-preview')
-async function open(p,file){
+export async function open(p,file){
   if(await p.locator('.close-button').count()) await p.locator('.close-button').click()
   await p.locator('input[accept]').setInputFiles(file)
   await ready(p)
 }
-async function capture(p){
+export async function capture(p){
   await p.locator('.export-go').click()
   await dlg(p).waitFor()
   assert.ok(await dlg(p).locator('.screen-card').count(),(await dlg(p).innerText()).slice(0,600))
 }
-async function save(p,name){
+export async function save(p,name){
   const [dl]=await Promise.all([p.waitForEvent('download',{timeout:12000}),dlg(p).locator('.go-save').click()])
   assert.equal(dl.suggestedFilename(),'dashboard-go.html')
   const dest=path.join(out,name+'-go.html')
@@ -31,6 +32,16 @@ async function save(p,name){
   assert.doesNotMatch(html,forbidden)
   const payload=html.match(/id="go-data">([^<]+)<\/script>/)[1]
   const data=JSON.parse(payload)
+  const template=fs.readFileSync(path.join(root,'dist-go','go.html'),'utf8')
+  assert.ok(html.replace(payload,'%%GO_DATA%%')===template,'Unexpected data outside the reviewed payload')
+  assert.doesNotMatch(payload,/data:(?!image\/png;base64,)|blob:|UEsDB[A-Za-z0-9+/]{28}|<iframe|<script|\.pbix|\.bim|\.pbip/i)
+  for(const page of data.pages) {
+    for(const variant of page.variants||[]) {
+      for(const [i] of variant.keys) assert.ok(page.blocks[i]?.control)
+      if(variant.click) assert.ok(page.blocks[variant.click[0]]?.plot)
+      for(const [i] of variant.changes) assert.ok(page.blocks[i])
+    }
+  }
   console.log(name,'Go',html.length,data.pages.map(v=>v.blocks.map(b=>b.kind+' '+b.rows.length)))
   return {dest,payload,data}
 }
@@ -136,6 +147,7 @@ export async function goChecks(p,create){
     for(const width of [320,375,768,1024,1280]){
       for(const target of [p,g]){
         await target.setViewportSize({width,height:800})
+        await target.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
         assert.ok(await target.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),width+'px overflow')
       }
     }
@@ -160,6 +172,7 @@ if(process.argv[1]===import.meta.filename){
     await page.route('**/favicon.ico',r=>r.fulfill({status:204}))
     await page.goto('http://127.0.0.1:'+server.httpServer.address().port)
     await goChecks(page,create)
+    await checkInteractions(page,create)
     assert.deepEqual(errors,[])
   }finally{await browser.close();await server.close()}
 }

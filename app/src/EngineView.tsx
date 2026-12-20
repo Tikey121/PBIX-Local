@@ -46,6 +46,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
     const container = viewerRef.current
     const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
       initialState: currentState,
+      enableGo: !!onReady,
       onCalendar: setCalendar,
       reportOnly,
       onReportActive: setReportActive,

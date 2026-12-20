@@ -2,9 +2,9 @@
 
 [English](#english) | [Русский](#russian)
 
-**Исходники 1.7.0** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
+**Исходники 1.8.0** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
 
-**1.7.0 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
+**1.8.0 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
 
 From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix app ci`, then `npm run build:app` or `npm run dist:win` on Windows. Run `npm test` for the engine tests.
 
@@ -15,12 +15,12 @@ From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix ap
 
 The idea behind PBIX Local came from strict corporate restrictions on downloading and installing software. A viewer was needed that requires no installation and can save an interactive report as a **local standalone HTML file** — a single file that works without a server or additional components.
 
-![Version 1.7.0-offline](https://img.shields.io/badge/version-1.7.0--offline-d9df45)
+![Version 1.8.0-offline](https://img.shields.io/badge/version-1.8.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![MIT license](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- en-release -->
-**1.7.0** introduces **HTML Go**. Share selected report views as a standalone interactive file without embedding the original report. [Export guide](docs/export-modes.md).
+**1.8.0** brings slicers, combined filters and chart selections to **HTML Go**. Keep the dashboard layout and review the calculated results before sharing. The original report is never embedded in Go. [Export guide](docs/export-modes.md).
 <!-- end -->
 
 ### Features
@@ -51,9 +51,9 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 
 ### Quick start
 
-1. Open the [1.7.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.7.0-offline).
-2. Download `PBIX-Local-1.7.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.7.0-portable.exe`.
-3. Run `PBIX-Local-1.7.0-portable.exe`.
+1. Open the [1.8.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.8.0-offline).
+2. Download `PBIX-Local-1.8.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.8.0-portable.exe`.
+3. Run `PBIX-Local-1.8.0-portable.exe`.
 4. Click **Open file** or drag a PBIX file into the application window.
 
 For PBIP, choose **Open PBIP folder** or drop a single project folder onto the welcome screen. A `.pbip` file only points to the project resources. Include the `.Report` and local `.SemanticModel` directories, or open a ZIP with the same structure. Try the [Harbor Bakery example](examples/Harbor%20Bakery).
@@ -65,7 +65,7 @@ No installation is required. Windows SmartScreen may display a warning because t
 In PowerShell, run the following command in the folder containing the downloaded files:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.7.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.8.0-portable.exe -Algorithm SHA256
 ```
 
 Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt).
@@ -86,7 +86,7 @@ Matrix export includes expanded rows and calculated totals. Collapsed descendant
 
 #### Standalone HTML
 
-Use **HTML Go** to review and share selected visible values and chart graphics. Add another view to include a different page or filter setting. Each view retains its own filters. Recipients can extract all included content. Linked labels, sorting, matrix branches, optional precomputed cards and Excel work offline. Arbitrary model calculations are unavailable.
+In **HTML Go**, select the blocks to share and click **Prepare filters**. Review the results and exclude unwanted states. Use **+ Add view** for another page. Each view keeps its own restrictions. The standalone viewer uses up to 256 additional states per view. Long lists, complex visuals and some combinations have limited support. Anyone with the file can extract all included results. Go contains no report model.
 
 Choose **HTML Light** to keep the interactive report without the Data, Formulas and Queries tabs. Only the visible-data Excel command is available in Light. **Export HTML and HTML Light include the entire original file.** Hiding navigation does not prevent access to the embedded data.
 
@@ -104,8 +104,8 @@ Click **Export HTML** and confirm that you want to save the **complete PBIX data
 
 | File | Purpose | Size |
 | --- | --- | ---: |
-| `PBIX-Local-1.7.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.4 MB |
-| `PBIX-Local-1.7.0-portable.exe` | Portable application only | 104.7 MB |
+| `PBIX-Local-1.8.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.4 MB |
+| `PBIX-Local-1.8.0-portable.exe` | Portable application only | 104.7 MB |
 
 The release package does not include source code, PBIX files, or test data.
 
@@ -122,12 +122,12 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 Идея PBIX Local возникла в условиях жёстких корпоративных ограничений на скачивание и установку программного обеспечения. Понадобился просмотрщик, который не требует установки и позволяет сохранить интерактивный отчёт в **локальный автономный HTML** — одним файлом, без сервера и дополнительных компонентов.
 
-![Версия 1.7.0-offline](https://img.shields.io/badge/version-1.7.0--offline-d9df45)
+![Версия 1.8.0-offline](https://img.shields.io/badge/version-1.8.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![Лицензия MIT](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- ru-release -->
-**1.7.0** добавляет **HTML Go**. Передавайте выбранные виды отчёта одним интерактивным файлом без исходного PBIX. [Как настроить экспорт](docs/export-modes.md).
+**1.8.0** добавляет срезы, совместные фильтры и выбор на диаграммах в **HTML Go**. Сохраняйте макет дашборда и проверяйте рассчитанные варианты перед отправкой без исходного файла. [Как настроить экспорт](docs/export-modes.md).
 <!-- end -->
 
 ### Возможности
@@ -158,9 +158,9 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 ### Быстрый запуск
 
-1. Откройте [релиз 1.7.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.7.0-offline).
-2. Скачайте `PBIX-Local-1.7.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.7.0-portable.exe`.
-3. Запустите `PBIX-Local-1.7.0-portable.exe`.
+1. Откройте [релиз 1.8.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.8.0-offline).
+2. Скачайте `PBIX-Local-1.8.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.8.0-portable.exe`.
+3. Запустите `PBIX-Local-1.8.0-portable.exe`.
 4. Нажмите **«Открыть файл»** или перетащите PBIX в окно программы.
 
 Для PBIP нажмите **«Открыть папку PBIP»** или перетащите папку одного проекта на стартовый экран. Файл `.pbip` содержит только ссылки. Выберите папку с каталогами `.Report` и локальной модели `.SemanticModel` либо откройте ZIP с той же структурой. Для проверки подойдёт [пример Harbor Bakery](examples/Harbor%20Bakery).
@@ -172,7 +172,7 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 В PowerShell выполните в папке с загруженными файлами:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.7.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.8.0-portable.exe -Algorithm SHA256
 ```
 
 Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt).
@@ -193,7 +193,7 @@ Get-FileHash .\PBIX-Local-1.7.0-portable.exe -Algorithm SHA256
 
 #### Автономный HTML
 
-**HTML Go** передаёт только выбранные виды. Проверьте показанные строки и графики. Кнопка «+ Ещё вид» позволяет добавить другую страницу или вариант фильтров. Каждый вид хранит свои результаты. Доступны связанные категории, сортировка, раскрытие сохранённых веток, дополнительные расчёты карточек и Excel. Получатель может извлечь всё содержимое выбранных видов. Пересчёта модели в Go нет.
+**HTML Go** сохраняет выбранные виды и их оформление. Выберите блоки, нажмите **«Подготовить фильтры»**, проверьте результаты и исключите лишние варианты. Для другой страницы нажмите «+ Ещё вид». На каждый вид доступно до 256 дополнительных вариантов. Длинные списки, сложные визуализации и некоторые сочетания поддерживаются частично. Получатель может извлечь все переданные результаты. Модель в Go отсутствует.
 
 **HTML Light** сохраняет интерактивный отчёт без вкладок «Данные», «Формулы» и «Запросы». В Light остаётся только экранная выгрузка Excel. **В обычном HTML и HTML Light встроен весь исходный файл.** Скрытие навигации не препятствует извлечению данных.
 
@@ -211,8 +211,8 @@ Get-FileHash .\PBIX-Local-1.7.0-portable.exe -Algorithm SHA256
 
 | Файл | Назначение | Размер |
 | --- | --- | ---: |
-| `PBIX-Local-1.7.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,4 МБ |
-| `PBIX-Local-1.7.0-portable.exe` | Только переносимое приложение | 104,7 МБ |
+| `PBIX-Local-1.8.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,4 МБ |
+| `PBIX-Local-1.8.0-portable.exe` | Только переносимое приложение | 104,7 МБ |
 
 Исходный код, PBIX-файлы и тестовые данные в этот пакет не входят.
 

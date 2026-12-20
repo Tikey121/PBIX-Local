@@ -1,4 +1,4 @@
-export { createPbixView, previewCardValues, type PbixViewHandle, type PbixViewOptions } from './view.js';
+export { createPbixView, previewCardValues, goChoices, renderGoSelection, type PbixViewHandle, type PbixViewOptions } from './view.js';
 export { readPbix, type PbixFile } from './file.js';
 export { openFile } from './open.js';
 export { readModel, type PbixModel, type PbixTable, type PbixColumn } from './model.js';

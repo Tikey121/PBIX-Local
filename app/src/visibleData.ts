@@ -45,7 +45,7 @@ function transparent(css: string) {
 
 /** Read only direct, fully painted text nodes. Never fall back to innerText
  * on a container, aria-label, SVG title, data attributes or source values. */
-export function textShown(el: Element | null, visible: Visible): string {
+export function textShown(el: Element | null, visible: Visible, inset = 1): string {
   if (!el) return ''
   const bounds = visible(el)
   if (!bounds) return ''
@@ -76,7 +76,7 @@ export function textShown(el: Element | null, visible: Visible): string {
       if (!rect.width || !rect.height || rect.left < bounds.left - 0.5 || rect.top < bounds.top - 0.5 ||
         rect.right > bounds.right + 0.5 || rect.bottom > bounds.bottom + 0.5) return ''
       // Reject text covered by another visual, a sticky header, or a dialog.
-      for (const x of [rect.left+1, (rect.left+rect.right)/2, rect.right-1]) {
+      for (const x of [rect.left+Math.min(inset,rect.width/2), (rect.left+rect.right)/2, rect.right-Math.min(inset,rect.width/2)]) {
         const hit = document.elementFromPoint(x, (rect.top+rect.bottom)/2)
         if (!hit || !(el.contains(hit) || (svg && hit.closest('svg') === el.ownerSVGElement))) return ''
       }

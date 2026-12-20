@@ -115,3 +115,13 @@
 .go-calc,.go-slice button{color:#15604f;font-weight:700;padding:6px 12px;font-size:13px}
 .go-slice{padding:6px 12px;border-top:1px solid #dbe6ea;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .go-slice button{margin-left:auto}
+
+.go-progress {position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max-height:none;max-width:none;padding:0;border:none;overflow:hidden}
+.go-progress .pv-root {position:absolute;inset:0;margin:auto}
+.go-cover {position:absolute;inset:0;display:grid;place-items:center;background:#f1f6f6;color:#133c43;font-weight:700;pointer-events:none}
+.go-progress>button {position:absolute;top:10px;right:15px;background:#153837;color:white;padding:8px 15px;border-radius:8px}
+.go-prepare{background:#e2f0ec;border-radius:10px;padding:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.go-prepare select{padding:7px;border-radius:6px;max-width:100%;background:white}
+.go-prepare p{width:100%}
+.go-summary{padding:8px 14px;overflow-wrap:anywhere}
+.go-summary img{max-height:80px}

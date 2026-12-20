@@ -24,6 +24,22 @@ import { tableXlsx, sheetName, color, excelFormat, excelValue, type XlsxFilter }
 // Kept outside the DOM and the serialized report. Only allow a precomputed
 // category result for a visible numeric measure from the same live page.
 type ChartChoices = { ref: ColumnRef; values: Value[] };
+// The only connection to model values is a weak reference in the authoring
+// session. Exports can ask for another rendering, never a copy of the model.
+const goViews = new WeakMap<Element, View>();
+const goSearch = new WeakMap<Element, () => void>();
+const slicerChoices = new WeakMap<Element, ChartChoices & { labels: string[]; active: boolean; initial?: number; parameter?: Visual }>();
+export function goChoices(inner: Element) {
+  goSearch.get(inner)?.();
+  const c = slicerChoices.get(inner);
+  return c && { labels: c.labels.slice(), active: c.active, initial:c.initial };
+}
+type GoPick = { inner: Element; indices: number[] };
+export async function renderGoSelection(canvas: Element, stage: HTMLElement, picks: GoPick[], keep: Element[], signal: AbortSignal) {
+  const view = goViews.get(canvas);
+  if (!view || !canvas.isConnected) throw new Error('Report changed');
+  return view.previewSelection(canvas, stage, picks, keep, signal);
+}
 const chartChoices = new WeakMap<Element, ChartChoices>();
 const cardQueries = new WeakMap<Element, (ref: ColumnRef, value: Value) => Promise<string[] | undefined>>();
 export function previewCardValues(chart: Element, index: number, card: Element) {
@@ -34,6 +50,8 @@ export function previewCardValues(chart: Element, index: number, card: Element) 
 }
 
 export interface PbixViewOptions {
+  /** Only the authoring app enables reviewed, local filter calculations. */
+  enableGo?: boolean;
   /** Presentation UI. The full source file is still required for interactive queries. */
   reportOnly?: boolean;
   onReportActive?: (active: boolean) => void;
@@ -501,6 +519,7 @@ class View {
 
   /** Choices saved in the slicers of a page. */
   private saved(p: Page): Filter[] {
+    if (this.fixedFilters) return this.fixedFilters;
     return p.visuals.filter(v => /slicer/i.test(v.type) && !this.hasPick(v)).map(v => slicerFilter(v, this.mark?.slicers.get(v.id))).filter((f): f is Filter => !!f);
   }
   private reportFilters(): Filter[] { return this.mark?.reportFilters ?? this.file.report!.filters; }
@@ -580,22 +599,80 @@ class View {
     stage.addEventListener('touchcancel', end, { passive: true });
   }
 
+  private previewOnly?: Set<string>;
+  private previewOffset?: boolean;
+  private fixedFilters?: Filter[];
+
+  // An independent rendering with the current bindings, role, calendar and
+  // selections. Never navigate, click a bookmark, or reset the live viewer.
+  async previewSelection(canvas: Element, stage: HTMLElement, inputs: GoPick[], keep: Element[], signal: AbortSignal) {
+    const p = this.file.report?.pages[this.page];
+    if (!p || p.hidden || p.kind === 'tooltip' || !this.alive || !this.stage?.contains(canvas) ||
+        this.roleWarn.textContent || !this.binding) throw new Error('Unavailable page');
+    const copy = new View(stage, this.s, {reportOnly:true, allowOnline:async()=>false}, '');
+    copy.file = this.file;
+    copy.binding = this.binding;
+    copy.remote = this.remote;
+    copy.page = this.page;
+    copy.pageSeen = p.name;
+    copy.mark = this.mark;
+    copy.drill = new Map(this.drill);
+    copy.expanded = new Set(this.expanded);
+    copy.collapsed = new Set(this.collapsed);
+    copy.dimensions = new Map(this.dimensions);
+    copy.fixedFilters = this.saved(p);
+    copy.picks = new Map(this.picks);
+    copy.previewOnly = new Set(keep.filter(el=>canvas.contains(el)).map(el=>el.getAttribute('data-vid')!));
+    for (const {inner,indices} of inputs) {
+      const options = slicerChoices.get(inner) ?? chartChoices.get(inner);
+      if (!canvas.contains(inner) || !options || !indices.length || indices.some(i=>!Number.isInteger(i) || i<0 || i>=options.values.length)) throw new Error('Invalid selection');
+      const key = pickKey(options.ref);
+      const parameter = slicerChoices.get(inner)?.parameter;
+      if (parameter) {
+        const filtered = p.visuals.filter(v => /slicer/i.test(v.type) && v !== parameter && !this.hasPick(v));
+        copy.fixedFilters = filtered.map(v=>slicerFilter(v,this.mark?.slicers.get(v.id))).filter((f):f is Filter=>!!f);
+      }
+      const allowed = copy.picks.get(key);
+      const values = indices.map(i=>options.values[i]);
+      if (allowed && values.some(x=>!allowed.some(a=>compare(a,x)===0))) throw new Error('Selection outside view');
+      copy.picks.set(key, values);
+    }
+    copy.previewOffset = this.picks.size>0;
+    copy.zoom = this.zoom;
+    const started = performance.now();
+    try {
+      copy.drawPage(p,stage);
+      do {
+        await new Promise(resolve=>setTimeout(resolve,6));
+        signal.throwIfAborted();
+        if (!canvas.isConnected || !this.alive || this.roleWarn.textContent || performance.now()-started>15000) throw new Error('Report changed');
+      } while (copy.running || stage.querySelector('.pv-wait,[aria-busy=true],.pv-mapbox:empty'));
+      if (!copy.missedNote.hidden) throw new Error('Unapplied filter');
+      stage.scrollTo(this.stage.scrollLeft,this.stage.scrollTop);
+    } finally {
+      // The worker belongs to the original viewer.
+      copy.remote = undefined;
+      copy.destroy();
+    }
+  }
+
   private drawPage(p: Page, stage: HTMLElement) {
     this.clearTip();
     this.queue = [];
-    this.remote?.cancel();
+    if (!this.previewOnly) this.remote?.cancel();
     for (const f of this.frames.splice(0)) f();
     if (this.pageSeen !== p.name) { this.pageSeen = p.name; this.picks = new Map(); }
     // Zoomed out, the page is laid out for the room that frees (a phone then shows the real layout).
     const width = (stage.clientWidth ? stage.clientWidth - 16 : 800) / Math.min(1, this.zoom), narrow = width < 620;
-    const room = stage.clientHeight - 18 - (this.picks.size || p.kind === 'drillthrough' ? 36 : 0);
+    const room = stage.clientHeight - 18 - ((this.previewOffset ?? this.picks.size) || p.kind === 'drillthrough' ? 36 : 0);
     const scale = narrow ? 1 : Math.min(1.4, width / p.w, room > 320 ? room / p.h : Infinity);
     const canvas = h('div', { class: narrow ? 'pv-canvas pv-narrow' : 'pv-canvas' });
     // A set width, so zooming scales the page like a picture instead of reflowing it.
     canvas.style.width = `${narrow ? width : p.w * scale}px`;
     if (!narrow) canvas.style.height = `${p.h * scale}px`;
     if (p.background) canvas.style.background = p.background;
-    if (!narrow && p.backdrop) {
+    if (this.o.enableGo) goViews.set(canvas,this);
+    if (!this.previewOnly && !narrow && p.backdrop) {
       const url = this.image(p.backdrop.name);
       if (url) {
         const layer = h('div', { class: 'pv-page-image', 'aria-hidden': true });
@@ -628,7 +705,7 @@ class View {
     if (narrow) list = list.filter(k => !/^(shape|basicShape|image)$/.test(k.v.type));
     const top = h('div', { class: 'pv-reset' });
     this.missedNote = h('p', { class: 'pv-note pv-missed', role: 'status', hidden: true }, this.s.filtersMissed);
-    if (this.picks.size) top.append(h('button', { type: 'button', class: 'pv-btn', onclick: () => { this.picks = new Map(); this.drawPage(p, stage); } }, this.s.resetPicks));
+    if (this.previewOffset ?? this.picks.size) top.append(h('button', { type: 'button', class: 'pv-btn', onclick: () => { this.picks = new Map(); this.drawPage(p, stage); } }, this.s.resetPicks));
     if (p.kind === 'drillthrough' && this.history.length) top.append(h('button', { type: 'button', class: 'pv-btn', onclick: () => this.back() }, this.s.back));
     // Values picked on this page that a drillthrough page takes: offer to go there.
     for (const [i, d] of this.file.report!.pages.entries()) {
@@ -639,6 +716,8 @@ class View {
     for (const k of list) {
       const { v, x, y } = k;
       const plain = /^(shape|basicShape|image|textbox|actionButton|pageNavigator|bookmarkNavigator)$/.test(v.type);
+      // Preserve occlusion even for omitted controls and unchecked visuals.
+      const placeholder = this.previewOnly && (!this.previewOnly.has(v.id) || /slicer|navigator|image|actionButton/i.test(v.type));
       // On a phone a table is as tall as its rows, up to a limit.
       const box = h('div', { class: plain ? 'pv-v pv-plain' : narrow && /^(table|tableEx|pivotTable|multiRowCard)$/.test(v.type) ? 'pv-v pv-fit' : 'pv-v' });
       let w = v.w * scale, ht = v.h * scale;
@@ -662,6 +741,7 @@ class View {
       } else if (lit(border?.show) === false) box.style.border = 'none';
       box.dataset.vid = v.id;
       canvas.append(box);
+      if (placeholder) { box.classList.add('pv-placeholder'); continue; }
       let bh = ht;
       const implicitTitle = v.titleShown == null && !v.titleExpr && /^(card|slicer|image|shape|textbox|actionButton)$/.test(v.type);
       const title = v.titleShown === false || implicitTitle ? undefined : v.titleExpr ? ' ' : v.title ?? (TITLED.test(v.type) ? autoTitle(v) : undefined);
@@ -939,7 +1019,8 @@ class View {
     const x = field && b.expressionOf(field);
     if (!x) return '';
     try {
-      const { ctx } = b.context([...this.reportFilters(), ...this.pageFilters(page), ...this.saved(page)], this.picks);
+      const { ctx,missed } = b.context([...this.reportFilters(), ...this.pageFilters(page), ...this.saved(page)], this.picks);
+      if (this.previewOnly && missed) this.missedNote.hidden=false;
       const val = b.scalar(x, ctx, 3000);
       return show(val, field ? b.formatOf(field) : undefined);
     } catch (e) { passOn(e); return ''; }
@@ -1088,7 +1169,7 @@ class View {
               holder.append(h('p', { class: 'pv-small' }, this.s.placesFrom));
             } catch (e) { holder.replaceChildren(h('p', { class: 'pv-small pv-warn' }, fill(this.s.placeFailed, { why: (e as Error).message }))); }
           };
-          if (this.allowed.places || await hasPlaces(url)) { void place(); return; }
+          if (!this.previewOnly && (this.allowed.places || await hasPlaces(url))) { void place(); return; }
           holder.append(this.onlineNote(this.s.noPlaces, fill(this.s.placeOnline, { mb: PLACES_MB }), async () => { if (await this.askOnline('places', [new URL(url, location.href).host])) void place(); }));
           const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); holder.append(this.grid(d, [])); } }, this.s.showData);
           if (!this.o.reportOnly) holder.append(open);
@@ -1488,6 +1569,7 @@ class View {
     if (kind) return this.axis(v, box, w, ht, ctx, after, redraw, kind);
     if (MAPS.test(v.type) || (v.roles.latitude && v.roles.longitude)) { const r = this.mapVisual(v, box, w, ht, ctx, after, redraw); if (r) return r; }
     const pkg = this.file.report!.custom.get(v.type);
+    if (pkg && this.previewOnly) return {missed:0,cut:false};
     if (pkg) return this.customVisual(v, pkg, box, w, ht, ctx, after, redraw);
     if (v.type === 'qnaVisual') return this.qna(v, box, w, ht, ctx, after, redraw, page, applied);
     if (v.type === 'aiNarratives') return this.narrative(page, box, ctx);
@@ -1722,6 +1804,12 @@ class View {
     const set = (list: Value[] | undefined) => { if (list && list.length < all.length) this.picks.set(key, list); else this.picks.delete(key); redraw(); };
     const has = (x: Value) => !!now?.some(n => compare(n, x) === 0), name = v.titleShown === true && v.title ? v.title : p.label, label = (x: Value) => show(x, fmt) || '(blank)';
     const wrap = h('div', { class: 'pv-slicer', role: 'group', 'aria-label': name });
+    // A preset or user selection is a hard boundary. A numeric what-if
+    // slider is handled separately by its displayed parameter values.
+    if (this.o.enableGo) {
+      const permitted = now ? all.filter(has) : all;
+      slicerChoices.set(box,{ref,values:permitted,labels:permitted.map(label),active:!!now});
+    }
     const header = lit(v.objects?.header?.[0]?.properties?.show) !== false;
     const head = h('div', { class: 'pv-title pv-slicehead' }, header && v.titleShown !== true ? name : '');
     const dropdown = String(lit(v.objects?.data?.[0]?.properties?.mode) ?? '') === 'Dropdown';
@@ -1743,6 +1831,7 @@ class View {
       if (!values.length) { box.append(wrap); return { missed: 0, cut: false }; }
       const chosen = now?.filter(x => x !== null) ?? values, lo = chosen[0], hi = chosen.at(-1);
       const iso = (x: Value) => (x instanceof DateTime ? String(x).slice(0, 10) : String(x));
+      if (this.o.enableGo) slicerChoices.set(box,{ref,values:chosen,labels:chosen.map(iso),active:!!now});
       const input = (val: Value, aria: string) => h('input', { type: date ? 'date' : 'number', class: 'pv-range', value: iso(val), min: iso(values[0]), max: iso(values.at(-1)!), 'aria-label': `${name}: ${aria}`, onchange: () => apply() });
       const from = input(lo, this.s.from), to = input(hi ?? null, this.s.to);
       const read = (el: HTMLInputElement, d: Value) => (el.value === '' ? d : date ? DateTime.of(...(el.value.split('-').map(Number) as [number, number, number])) : Number(el.value));
@@ -1755,6 +1844,12 @@ class View {
         } });
         const slider = visualStyle(v,'slider');
         if (lit(slider.show) && values.length > 1) {
+          // Only vary an unmodified disconnected what-if parameter with
+          // printed ticks. An explicit user choice remains locked.
+          if (this.o.enableGo && !this.picks.has(key) && !this.mark && values.length<=16 &&
+              !this.file.model?.relationships.some(r=>r.fromTable===ref.table || r.toTable===ref.table)) {
+            slicerChoices.set(box,{ref,values,labels:values.map(iso),active:false,initial:values.indexOf(lo),parameter:v});
+          }
           const track = h('input',{type:'range',min:0,max:values.length-1,step:1,value:values.indexOf(lo),'aria-label':name,'aria-valuetext':label(lo)});
           if (!header) head.remove();
           wrap.classList.add('pv-slider-control');
@@ -1809,6 +1904,18 @@ class View {
     if (!ref || !b.col(ref)) { box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
     const key = pickKey(ref), typed = this.typed.get(key) ?? '';
     const input = h('input', { type: 'search', class: 'pv-select', value: typed, placeholder: this.s.search, 'aria-label': v.title ?? p.label }) as HTMLInputElement;
+    if (this.o.enableGo) goSearch.set(box,()=>{
+      // Never export the dictionary behind a free-text search field.
+      const values = this.picks.get(key);
+      const visibleValues:Value[] = [];
+      for(const el of box.closest('.pv-canvas')?.querySelectorAll('.pv-inner') ?? []) {
+        const choices = chartChoices.get(el);
+        if (choices && pickKey(choices.ref) === key && !el.hasAttribute('data-mixed')) {
+          for (const x of choices.values) if (!visibleValues.includes(x) && (!values || values.some(y=>compare(x,y)===0))) visibleValues.push(x);
+        }
+      }
+      if (visibleValues.length && visibleValues.length<=256) slicerChoices.set(box,{ref,values:visibleValues,labels:visibleValues.map(x=>show(x)),active:!!values});
+    });
     const apply = async () => {
       const t = input.value.trim().toLowerCase();
       this.typed.set(key, input.value);

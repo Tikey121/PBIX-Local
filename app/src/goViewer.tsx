@@ -1,4 +1,6 @@
-import {useState} from 'react'
+import {GoSlicer} from './GoSlicer'
+import {GoScene} from './GoScene'
+import {useState,useRef,useLayoutEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {screenWorkbook} from 'pbixview'
 import type {GoBlock, GoData, GoPage} from './goData'
@@ -43,13 +45,47 @@ function Board({page,ru}:{page:GoPage;ru:boolean}) {
   const [selection,select]=useState<Selection>()
   const [states,setStates]=useState<Record<number,State>>({})
   const [focus,setFocus]=useState<number>()
-  const [grid,setGrid]=useState(page.ratio<.9 || page.blocks.length===1 || page.blocks.reduce((n,b)=>n+b.rect[2]*b.rect[3],0)<3800)
+  const [grid,setGrid]=useState(false)
   const [failed,setFailed]=useState(false)
+  const [keys,setKeys]=useState<number[][]>([])
+  const [reset,setReset]=useState(0)
+  const [click,setClick]=useState<[number,string]>()
+  const [scale,setScale]=useState(1)
+  const main=useRef<HTMLElement>(null)
+  const layout=focus===undefined && !grid
+  useLayoutEffect(()=>{
+    const el=main.current!
+    const resize=()=>{
+      const width=page.width||1280
+      const available=Math.max(260,innerHeight-el.getBoundingClientRect().top-12)
+      setScale(Math.min(1,(innerWidth-16)/width,available*page.ratio/width))
+    }
+    const observer=new ResizeObserver(resize)
+    observer.observe(document.body)
+    window.addEventListener('resize',resize)
+    resize()
+    return ()=>{observer.disconnect();window.removeEventListener('resize',resize)}
+  },[page,layout])
   const update=(i:number,state:State)=>setStates({...states,[i]:{...states[i],...state}})
-  const pick=(dim:number,label:string)=>select(selection?.dim===dim && selection.label===label ? undefined : {dim,label})
-  const shown=page.blocks.map((b,i)=>display(b,states[i]||{},selection))
+  const serialized=JSON.stringify(keys)
+  const variants=(page.variants||[]).filter(v=>JSON.stringify(v.keys)===serialized)
+  const variant=variants.find(v=>click && v.click?.[0]===click[0] && v.click[1]===click[1]) || variants.find(v=>!v.click)
+  const changes=new Map(variant?.changes)
+  if(click){
+    const parent=variants.find(v=>!v.click)?.changes.find(([i])=>i===click[0])
+    if(parent) changes.set(parent[0],parent[1])
+  }
+  const blocks=page.blocks.map((b,i)=>changes.has(i)?changes.get(i):b)
+  const pick=(dim:number,label:string)=>{
+    const match=variants.find(v=>v.click && page.blocks[v.click[0]].dims[0]===dim && v.click[1]===label)
+    const clear=selection?.dim===dim && selection.label===label
+    setClick(clear?undefined:match?.click)
+    select(clear?undefined:{dim,label})
+    setStates({})
+  }
+  const shown=blocks.map((b,i)=>b?display(b,states[i]||{},click && click[0]!==i?undefined:selection):{headers:[],list:[]})
   const sheets=shown.flatMap(({headers,list},i)=>{
-    const block=page.blocks[i]
+    const block=blocks[i]!
     if(!list.length || (focus!==undefined && focus!==i)) return []
     return [{title:block.title,headerRows:headers.length,rows:[...headers,...list.map(r=>r.row)]}]
   })
@@ -65,7 +101,7 @@ function Board({page,ru}:{page:GoPage;ru:boolean}) {
   }
   const filters=new Map<number,Set<string>>()
   const names=new Map<number,string>()
-  for(const b of page.blocks) b.dims.forEach((dim,j)=>{
+  for(const b of blocks) b?.dims.forEach((dim,j)=>{
     if(!dim) return
     if(!names.has(dim)) names.set(dim, b.kind==='table'?b.rows[0]?.[j]?.text:b.title)
     const labels=filters.get(dim)??new Set<string>()
@@ -76,34 +112,56 @@ function Board({page,ru}:{page:GoPage;ru:boolean}) {
   return <>
     <div className="tools">
       {filters.size>0 && <select aria-label={ru?'Фильтр':'Filter'} value={selection?JSON.stringify(selection):''}
-        onChange={e=>select(e.target.value?JSON.parse(e.target.value):undefined)}>
+        onChange={e=>{
+          if(!e.target.value){setClick(undefined);select(undefined);setStates({});return}
+          const {dim,label}=JSON.parse(e.target.value)
+          pick(dim,label)
+        }}>
         <option value="">{ru?'Все категории':'All categories'}</option>
         {[...filters].map(([dim,labels],i)=><optgroup key={dim} label={names.get(dim)||((ru?'Группа ':'Group ')+(i+1))}>
           {[...labels].map(label=><option key={label} value={JSON.stringify({dim,label})}>{label}</option>)}
         </optgroup>)}
       </select>}
-      <button onClick={()=>{select(undefined);setStates({});setFocus(undefined)}}>{ru?'Сбросить':'Reset'}</button>
+      <button onClick={()=>{select(undefined);setKeys([]);setClick(undefined);setReset(reset+1);setStates({});setFocus(undefined)}}>{ru?'Сбросить':'Reset'}</button>
       <button onClick={()=>setGrid(!grid)}>{grid?(ru?'Макет':'Layout'):(ru?'Список':'List')}</button>
       <button disabled={!sheets.length} onClick={excel}>↓ Excel</button>
       {failed && <span role="alert">{ru?'Ошибка выгрузки':'Export failed'}</span>}
-      <small>{selection?(ru?'Связанные строки и рассчитанные карточки обновлены. Остальные итоги зафиксированы.':'Linked rows and precomputed cards update. Other totals stay fixed.'):
-        (ru?'Сохранённый вид · без пересчёта модели':'Saved view · no model recalculation')}</small>
+      <small>{click?(ru?'Расчёт для выбранной категории':'Saved category result'):selection?(ru?'Связанные строки и рассчитанные карточки обновлены. Остальные итоги зафиксированы.':'Linked rows and precomputed cards update. Other totals stay fixed.'):
+        (page.variants?.length?(ru?'Срезы · '+(page.variants.length+1)+' вариантов':'Filters · '+(page.variants.length+1)+' states'):(ru?'Сохранённый вид':'Saved view'))}</small>
     </div>
-    <main className={focus!==undefined?'focus':grid?'grid':'layout'} style={{aspectRatio:page.ratio}}>
-      {page.blocks.map((b,i)=>{
-        if(focus!==undefined && i!==focus) return null
+    <main ref={main} className={focus!==undefined?'focus':grid?'grid':'layout'}
+      style={layout?{width:page.width||1280,height:(page.width||1280)/page.ratio,zoom:scale,backgroundColor:page.background}:undefined}>
+      {layout && page.panels?.map(([left,top,width,height,shade],i)=><div key={i} style={{position:'absolute',left,top,width,height,backgroundColor:'rgb('+shade+','+shade+','+shade+')',boxShadow:'1px 2px 5px #0003'}}/>)}
+      {blocks.map((b,i)=>{
+        if(!b || (focus!==undefined && i!==focus) || (!layout && b.kind==='decor')) return null
         const [x,y,w,h]=b.rect
         const {list,headers}=shown[i]
         const state=states[i]||{}
-        const selected=selection && b.dims.includes(selection.dim)?selection.label:undefined
+        const selected=selection && b.dims.includes(selection.dim) && (!click||i===click[0])?selection.label:undefined
+        const changeKeys=(xs:number[])=>[...keys.filter(k=>k[0]!==i),...(xs.length?[[i,...xs]]:[])].sort((a,b)=>a[0]-b[0])
+        const allowed=(xs:number[])=>{
+          const next=changeKeys(xs)
+          return !next.length || !!page.variants?.some(v=>!v.click && JSON.stringify(v.keys)===JSON.stringify(next))
+        }
+        const choose=(xs:number[])=>{
+          if(!allowed(xs)) return
+          setKeys(changeKeys(xs))
+          setClick(undefined)
+          select(undefined)
+          setStates({})
+        }
         const table=b.kind==='table'||b.kind==='matrix'
         const title=b.title||((ru?'Блок ':'Block ')+(i+1))
         const bg=b.background
         const rgb=bg?.match(/\d+/g)?.map(Number)
         const dark=rgb && rgb[0]+rgb[1]+rgb[2]<340 && !bg?.endsWith(', 0)')
-        return <article key={i} style={{left:x+'%',top:y+'%',width:w+'%',height:h+'%',backgroundColor:bg?.endsWith(', 0)')?undefined:bg,color:dark?'white':undefined}}>
-          <button className="expand" title={focus===undefined?(ru?'Развернуть':'Expand'):(ru?'Назад':'Back')} onClick={()=>setFocus(focus===undefined?i:undefined)}>{focus===undefined?'⤢':'×'}</button>
-          {selection && b.kind==='card' && <small>{b.slices?.some(s=>s.dim===selection.dim && s.label===selection.label)?selection.label:(ru?'Исходный итог':'Fixed total')}</small>}
+        return <article key={i} className={b.kind} style={{border:b.look?.border,borderRadius:b.look?.radius,boxShadow:b.look?.shadow,left:x+'%',top:y+'%',width:w+'%',height:h+'%',backgroundColor:layout?bg:undefined,color:dark?'white':undefined}}>
+          {b.kind!=='decor' && b.kind!=='control' && <button className="expand"  title={focus===undefined?(ru?'Развернуть':'Expand'):(ru?'Назад':'Back')} onClick={()=>setFocus(focus===undefined?i:undefined)}>{focus===undefined?'⤢':'×'}</button>}
+          {b.control?<GoSlicer key={reset} control={b.control} selected={keys.find(k=>k[0]===i)?.slice(1)??[]} choose={choose} allowed={allowed} ru={ru}/>:
+          layout && !table && b.look?<div className={b.kind==='card'?'cards native':'native'}>
+            <GoScene block={b} rows={list.map(l=>l.row)} selected={selected} pick={b.dims[0]?label=>pick(b.dims[0],label):undefined}/>
+          </div>:<>
+          {selection && !click && b.kind==='card' && <small>{b.slices?.some(s=>s.dim===selection.dim && s.label===selection.label)?selection.label:(ru?'Исходный итог':'Fixed total')}</small>}
           {b.title && <h2>{b.title}</h2>}
           {b.plot?<GoPlot plot={b.plot} selected={selected} pick={b.dims[0]?label=>pick(b.dims[0],label):undefined}/>:
             table?<>{b.kind==='table' && <input type="search" placeholder={ru?'Поиск по строкам':'Search rows'} value={state.query||''} onChange={e=>update(i,{query:e.target.value})}/>}
@@ -122,6 +180,7 @@ function Board({page,ru}:{page:GoPage;ru:boolean}) {
                 })}</tr>)}</tbody>
               </table>{!list.length && <p>{ru?'Нет совпадений':'No matches'}</p>}</div></>:
             <div className="cards">{list.map(({row,i:r})=><div key={r}><strong>{row.at(-1)?.text}</strong>{row.slice(0,-1).map(c=>c.text).join(' · ')}</div>)}</div>}
+          </>}
         </article>
       })}
     </main>

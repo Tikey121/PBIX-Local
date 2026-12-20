@@ -11,9 +11,9 @@ button:hover,button[aria-pressed=true]{background:#ddea80;color:#102e33}
 button:disabled{opacity:.5}
 select{max-width:min(320px,96vw);background:white}
 small{color:#456465}
-main{margin:0 auto 16px;position:relative;width:98%;max-width:1800px}
+main{margin:0 auto 8px;position:relative;width:98%}
 article{display:flex;flex-direction:column;background:white;box-shadow:0 1px 4px #10323920;border-radius:5px;padding:6px;overflow:hidden;container-type:inline-size}
-.layout article{position:absolute}
+ .layout article{position:absolute;box-shadow:none;padding:0;border-radius:0}
 h2{margin:0 26px 3px 4px;font-size:clamp(11px,3.8cqw,16px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:none}
 article svg{min-height:0;flex:1}
 svg [style*="cursor"]:hover{filter:brightness(.85)}
@@ -33,10 +33,45 @@ table button{padding:1px 3px;border:0;text-align:left}
 .grid,.focus{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:10px;aspect-ratio:auto!important}
 .grid article,.focus article{width:100%!important;height:320px!important;position:relative;inset:auto!important}
 .focus article{height:78vh!important}
+
+.layout{overflow:hidden;font:13px/1.4 'Segoe UI',sans-serif;color:#222}
+.native{position:absolute;inset:0;text-align:left;display:block;overflow:hidden}
+.layout .native .run{position:absolute;line-height:normal;white-space:pre;text-align:left}
+.picture{width:100%;height:100%}
+.plot,.track{position:absolute}
+.layout article.plot{overflow:hidden}
+.layout .plot>svg{display:block}
+.layout .expand{opacity:0;background:#fff;color:#222}
+.layout article:hover .expand,.layout article:focus-within .expand{opacity:.95}
+.layout article.table,.layout article.matrix,.layout article.control{padding:5px 6px}
+.layout article.table input{position:absolute;right:0;top:3px;background:white;opacity:0;width:100px;font-size:11px;z-index:2}
+.layout article.table:hover input,.layout article.table input:focus,.layout article.table input:not(:placeholder-shown){opacity:1}
+.layout th,.layout td{padding:2px 5px;font-size:12px;line-height:1.5}
+.layout th button{padding:0;font-weight:600}
+.layout h2{font-size:13px;margin:0 0 3px}
+.layout thead{background:white;color:inherit}
+.layout tr:nth-child(even){background:transparent}
+.layout td button{padding:0}
+.layout .category{font-weight:400}
+.layout .scroll{margin:0}
+.layout .category{text-decoration:none}
+.slicer{padding:0;overflow:auto;display:flex;flex-direction:column;gap:1px;font-size:13px;flex:1}
+.slicer .pv-select,.slicer .pv-range,.range input{width:100%;font:inherit;border:1px solid #ddd;border-radius:4px;padding:3px 6px;min-width:0}
+.slider {justify-content:flex-end}
+.slider .pv-range{height:25px}
+.slider input[type=range]{padding:0;min-height:14px;width:100%}
+.slicer input{margin:0 4px 0 0;accent-color:#1966c1}
+.slicehead{display:flex;align-items:center;justify-content:space-between;font-weight:600;min-height:18px;padding-bottom:4px}
+.clear{border:none;text-decoration:underline;font-weight:400;color:#1966c1;padding:0 2px}
+.tiles,.range,.ticks{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.range input{flex:1}
+.ticks{font-size:10px;justify-content:space-between}
+.pv-tile{background:white;border:1px solid #ddd;padding:4px 10px;border-radius:4px}
+.pv-tile[aria-pressed=true]{background:#1a66c2;color:white}
+.pv-opt{display:flex;align-items:center;gap:6px;min-height:22px}
 @media(max-width:850px){
-  nav{flex-basis:100%;order:1}
-  header>button{margin-left:auto}
-  main.layout{display:grid;gap:10px;aspect-ratio:auto!important}
-  .layout article{position:relative;width:100%!important;height:300px!important;inset:auto!important}
-  .layout article:has(.cards){height:150px!important}
+ nav{flex-basis:100%;order:1}
+ header>button{margin-left:auto}
+ .tools small{width:100%}
+ .tools select{max-width:88vw}
 }
