@@ -2,9 +2,9 @@
 
 [English](#english) | [Русский](#russian)
 
-**Исходники 1.2.1** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src). Ссылки на скачивание и контрольные суммы ниже относятся к опубликованной версии 1.2.0.
+**Исходники 1.2.1** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
 
-**1.2.1 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src). Downloads and checksums below refer to the published 1.2.0 release.
+**1.2.1 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
 
 From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix app ci`, then `npm run build:app` or `npm run dist:win` on Windows. Run `npm test` for the engine tests.
 
@@ -15,7 +15,7 @@ From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix ap
 
 The idea behind PBIX Local came from strict corporate restrictions on downloading and installing software. A viewer was needed that requires no installation and can save an interactive report as a **local standalone HTML file** — a single file that works without a server or additional components.
 
-![Version 1.2.0-offline](https://img.shields.io/badge/version-1.2.0--offline-d9df45)
+![Version 1.2.1-offline](https://img.shields.io/badge/version-1.2.1--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![MIT license](https://img.shields.io/badge/license-MIT-52796f)
 
@@ -46,9 +46,9 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 
 ### Quick start
 
-1. Open the [1.2.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.2.0-offline).
-2. Download `PBIX-Local-1.2.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.2.0-portable.exe`.
-3. Run `PBIX-Local-1.2.0-portable.exe`.
+1. Open the [1.2.1-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.2.1-offline).
+2. Download `PBIX-Local-1.2.1-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.2.1-portable.exe`.
+3. Run `PBIX-Local-1.2.1-portable.exe`.
 4. Click **Open file** or drag a PBIX file into the application window.
 
 No installation is required. Windows SmartScreen may display a warning because the EXE is not digitally signed. Run the file only after verifying its checksum and only download it from this release.
@@ -58,7 +58,7 @@ No installation is required. Windows SmartScreen may display a warning because t
 In PowerShell, run the following command in the folder containing the downloaded files:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.2.1-portable.exe -Algorithm SHA256
 ```
 
 Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt).
@@ -69,11 +69,13 @@ Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt).
 
 On a standard report table, click **Excel**. The XLSX file contains rows with the current slicers and cross-filters applied, supported number and date formats, supported conditional formatting colours, column widths, frozen headers, and an autofilter. The **Filters** worksheet contains report details and active conditions.
 
+Version 1.2.1 applies AND conditions across columns and lists each field separately. If the viewer detects an unapplied table filter, such as a multi-column OR, it stops the export and explains why.
+
 Matrices (`pivotTable`) cannot currently be exported with this button.
 
 #### Standalone HTML
 
-Click **Export HTML** to save an interactive report as a single file. The HTML contains the **complete PBIX dataset**: it does not encrypt or anonymise the data. Protect it the same way as the original report.
+Click **Export HTML** and confirm that you want to save the **complete PBIX dataset**. The HTML includes rows hidden by the current filters. It does not preserve the current selection, encrypt the file or anonymise the data. Protect it the same way as the original report.
 
 ### Privacy and limitations
 
@@ -87,8 +89,8 @@ Click **Export HTML** to save an interactive report as a single file. The HTML c
 
 | File | Purpose | Size |
 | --- | --- | ---: |
-| `PBIX-Local-1.2.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 124.4 MB |
-| `PBIX-Local-1.2.0-portable.exe` | Portable application only | 123.7 MB |
+| `PBIX-Local-1.2.1-Offline.zip` | EXE, quick instructions, licences, and checksum | 113.3 MB |
+| `PBIX-Local-1.2.1-portable.exe` | Portable application only | 112.6 MB |
 
 The release package does not include source code, PBIX files, or test data.
 
@@ -105,7 +107,7 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 Идея PBIX Local возникла в условиях жёстких корпоративных ограничений на скачивание и установку программного обеспечения. Понадобился просмотрщик, который не требует установки и позволяет сохранить интерактивный отчёт в **локальный автономный HTML** — одним файлом, без сервера и дополнительных компонентов.
 
-![Версия 1.2.0-offline](https://img.shields.io/badge/version-1.2.0--offline-d9df45)
+![Версия 1.2.1-offline](https://img.shields.io/badge/version-1.2.1--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![Лицензия MIT](https://img.shields.io/badge/license-MIT-52796f)
 
@@ -136,9 +138,9 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 ### Быстрый запуск
 
-1. Откройте [релиз 1.2.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.2.0-offline).
-2. Скачайте `PBIX-Local-1.2.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.2.0-portable.exe`.
-3. Запустите `PBIX-Local-1.2.0-portable.exe`.
+1. Откройте [релиз 1.2.1-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.2.1-offline).
+2. Скачайте `PBIX-Local-1.2.1-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.2.1-portable.exe`.
+3. Запустите `PBIX-Local-1.2.1-portable.exe`.
 4. Нажмите **«Открыть файл»** или перетащите PBIX в окно программы.
 
 Установка не требуется. Если Windows SmartScreen покажет предупреждение, это связано с отсутствием цифровой подписи у EXE. Запускайте файл только после проверки его контрольной суммы и только из этого релиза.
@@ -148,7 +150,7 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 В PowerShell выполните в папке с загруженными файлами:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.2.1-portable.exe -Algorithm SHA256
 ```
 
 Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt).
@@ -159,11 +161,13 @@ Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
 
 На обычной таблице отчёта нажмите **Excel**. В XLSX сохраняются строки с учётом текущих срезов и перекрёстных фильтров, поддерживаемые форматы чисел и дат, цвета условного форматирования, ширина столбцов, закреплённые заголовки и автофильтр. Лист **«Фильтры»** содержит сведения об отчёте и активных условиях.
 
+Версия 1.2.1 применяет условия AND по разным столбцам и перечисляет поля по отдельности. Если просмотрщик обнаружит пропущенный фильтр таблицы, например OR между разными столбцами, он остановит экспорт и объяснит причину.
+
 Матрицы (`pivotTable`) этой кнопкой пока не экспортируются.
 
 #### Автономный HTML
 
-Нажмите **«Экспорт HTML»**, чтобы сохранить интерактивный отчёт одним файлом. HTML содержит **полный набор данных PBIX**: он не шифрует и не обезличивает данные. Защищайте его так же, как исходный отчёт.
+Нажмите **«Экспорт HTML»** и подтвердите сохранение **полного набора данных PBIX**. HTML включает строки, скрытые текущими фильтрами. Текущий выбор не сохраняется. Данные не шифруются и не обезличиваются. Защищайте его так же, как исходный отчёт.
 
 ### Приватность и ограничения
 
@@ -177,8 +181,8 @@ Get-FileHash .\PBIX-Local-1.2.0-portable.exe -Algorithm SHA256
 
 | Файл | Назначение | Размер |
 | --- | --- | ---: |
-| `PBIX-Local-1.2.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 124,4 МБ |
-| `PBIX-Local-1.2.0-portable.exe` | Только переносимое приложение | 123,7 МБ |
+| `PBIX-Local-1.2.1-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 113,3 МБ |
+| `PBIX-Local-1.2.1-portable.exe` | Только переносимое приложение | 112,6 МБ |
 
 Исходный код, PBIX-файлы и тестовые данные в этот пакет не входят.
 
