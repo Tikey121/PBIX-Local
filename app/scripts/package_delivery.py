@@ -10,7 +10,16 @@ version = json.loads((app / 'package.json').read_text(encoding='utf-8'))['versio
 output = app / (os.environ.get('PBIX_BUILD_OUTPUT') or 'release-current')
 exe = output / f'PBIX-Local-{version}-portable.exe'
 package = output / f'PBIX-Local-{version}-Offline.zip'
-readme = (app / 'delivery' / 'README.txt').read_text(encoding='utf-8').replace('{version}', version)
+signing = ''
+if os.environ.get('PBIX_SIGN_CERT_SHA1'):
+    signing = (
+        '\nСборка подписана собственным сертификатом проекта Tikey121 - PBIX Local.\n'
+        'Windows не доверяет ему автоматически. Устанавливать сертификат не нужно.\n'
+        'Для проверки подписи скачайте SHA256SUMS.txt и SHA256SUMS.txt.p7s со страницы\n'
+        'релиза в отдельную папку. Внутри ZIP находится только сумма EXE. Инструкция\n'
+        f'https://github.com/Tikey121/PBIX-Local/blob/v{version}-offline/docs/windows-release.md\n'
+    )
+readme = (app / 'delivery' / 'README.txt').read_text(encoding='utf-8').replace('{version}', version).replace('{signing}', signing)
 licenses = [app / 'public' / 'licenses' / name for name in (
     'exceljs-LICENSE.txt', 'ibm-plex-mono-LICENSE.txt', 'lucide-LICENSE.txt',
     'manrope-LICENSE.txt', 'pbixview-LICENSE.txt', 'pbixview-NOTICE.txt',
@@ -39,5 +48,6 @@ with zipfile.ZipFile(package) as archive:
             raise ValueError('Packaged executable does not match the original')
 
 checksums = checksum + f'{digest(package)}  {package.name}\n'
-(output / 'SHA256SUMS.txt').write_text(checksums, encoding='utf-8')
+# The exact same bytes are used for the detached CMS signature and Git.
+(output / 'SHA256SUMS.txt').write_bytes(checksums.encode('ascii'))
 print(checksums)

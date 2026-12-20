@@ -95,17 +95,12 @@ a:focus-visible {
 .brand-mark {
   width: 38px;
   height: 38px;
-  display: grid;
-  place-items: center;
-  border: 1px solid oklch(0.49 0.045 210);
-  border-radius: 9px;
-  color: var(--accent);
-  transition: background-color 160ms ease-out, border-color 160ms ease-out;
+  display: block;
+  transition: filter 160ms ease-out;
 }
 
-.brand:hover .brand-mark {
-  background: oklch(0.31 0.04 220);
-  border-color: oklch(0.64 0.06 200);
+button.brand:hover .brand-mark {
+  filter: brightness(1.18);
 }
 
 .brand-name {
@@ -183,11 +178,6 @@ a:focus-visible {
 
 .brand-static {
   cursor: default;
-}
-
-.brand-static:hover .brand-mark {
-  background: transparent;
-  border-color: oklch(0.49 0.045 210);
 }
 
 .standalone-badge {
@@ -573,22 +563,71 @@ a:focus-visible {
   font-size: 11px;
 }
 
-.welcome-footer > span,
-.welcome-footer a {
+.welcome-footer > span {
   display: inline-flex;
   align-items: center;
   gap: 7px;
 }
 
-.welcome-footer a {
-  color: inherit;
+.author-slot { display: flex; flex: none; }
+.author-signature, .pv-root .author-signature {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 5px;
+  min-height: 30px;
+  color: #155a56;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
   text-decoration: none;
+  white-space: nowrap;
 }
-
-.welcome-footer a:hover {
+.author-by { font: 600 11px 'Manrope', sans-serif; color: var(--ink-soft); }
+.author-ink { width: 93px; height: auto; }
+.welcome-footer .author-ink { width: 113px; }
+.author-signature:is(:hover,:focus-visible), .pv-root .author-signature:is(:hover,:focus-visible) {
+  color: #06453d;
+  background: #dbede7;
+  outline-color: #18685e;
+}
+.author-profile {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(92vw, 360px);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
   color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font: 14px/1.5 'Manrope', sans-serif;
+  box-shadow: 0 6px 30px #072d3926;
+}
+.author-profile strong { display: block; padding-right: 30px; }
+.author-profile input {
+  display: block;
+  width: 100%;
+  margin: 12px 0 8px;
+  padding: 7px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--paper);
+  font: 13px 'IBM Plex Mono', monospace;
+}
+.author-profile small { color: var(--ink-soft); }
+@media (max-width: 650px) {
+  .author-slot .author-by { display: none; }
+  .author-slot .author-ink { width: 82px; }
+  .pbix-viewer .pv-bottombar { gap: 4px; padding-inline: 5px; }
+  .pbix-viewer .pv-zoombox { flex-shrink: 0; }
+  .pbix-viewer .pv-zoom { width: clamp(48px, 17vw, 96px); }
+  .pbix-viewer .pv-reveal { min-width: 0; }
+}
+@media (max-width: 440px) {
+  .pv-bottombar:has(.pv-reveal:not([hidden])) .author-github { display: none; }
+  .pv-bottombar:has(.pv-reveal:not([hidden])) .author-ink { width: 71px; }
 }
 
 .viewer-shell {
@@ -846,6 +885,7 @@ dialog.export-confirm {
     flex-direction: column;
     margin-top: 0;
   }
+  .welcome-footer .author-signature { align-self: flex-end; }
 
   .viewer-local-badge {
     display: none;

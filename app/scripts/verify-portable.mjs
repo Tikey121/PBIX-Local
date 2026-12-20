@@ -6,6 +6,7 @@ import { verifyTables } from './verify.mjs'
 import { checkOpening, checkStoreState } from './verify-state.mjs'
 import { verifyLightOnly } from './verify-light.mjs'
 import { verifyPrivacy } from './verify-visible.mjs'
+import { checkAuthor, checkFooter } from './verify-author.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
@@ -58,13 +59,8 @@ try {
     await page.getByText('Внешние подключения отключены', {exact:true}).waitFor()
     if (!page.url().includes('offline=1')) throw new Error('Offline mode is inactive')
   }
-  const forkCredit = page.locator('.fork-credit')
-  await forkCredit.waitFor()
-  const forkText = await forkCredit.textContent()
-  const forkLink = forkCredit.getByRole('link')
-  await forkLink.waitFor()
-  const forkHref = await forkLink.getAttribute('href')
-  const legacyForkText = /Tikey fork|Форк Tikey/.test(forkText || '') ? 1 : 0
+  const strict = process.env.PBIX_OFFLINE_ONLY === '1'
+  const author = await checkAuthor(page, strict)
   await page.screenshot({ path: path.join(root, 'test-output', 'portable-welcome.png') })
   await checkOpening(page)
   await verifyPrivacy(page,'portable')
@@ -82,8 +78,11 @@ try {
   await visibleJanuary()
   await page.getByRole('tab', { name: 'Data', exact: true }).click()
   await page.locator('.pv-table').first().waitFor({ timeout: 30_000 })
+  await checkAuthor(page, strict)
+  await checkFooter(page)
   await page.getByRole('tab', { name: 'Report', exact: true }).click()
   await visibleJanuary()
+  await checkFooter(page)
   await page.screenshot({ path: path.join(root, 'test-output', 'portable-report.png') })
 
   const result = {
@@ -91,9 +90,7 @@ try {
     openedReport: await page.locator('.file-summary-name').textContent(),
     reportRendered: await page.getByText('$22M', { exact: true }).count(),
     language: await page.locator('html').getAttribute('lang'),
-    forkText,
-    forkHref,
-    legacyForkText,
+    author,
     externalRequests,
     errors,
   }
@@ -106,7 +103,7 @@ try {
     await compareReports(fs.readdirSync(dir).filter(n => /\.pbix$/i.test(n)).map(f => path.join(dir,f)), page)
   }
   console.log(JSON.stringify(result, null, 2))
-  if (result.openedReport !== 'store-sales.pbix' || !result.reportRendered || result.language !== 'en' || !forkText?.includes('Tikey121') || forkHref !== 'https://github.com/Tikey121' || legacyForkText || externalRequests.length || errors.length) process.exitCode = 1
+  if (result.openedReport !== 'store-sales.pbix' || !result.reportRendered || result.language !== 'en' || externalRequests.length || errors.length) process.exitCode = 1
 } finally {
   if (browser) await browser.close()
   if (child.exitCode === null && child.pid) {

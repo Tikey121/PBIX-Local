@@ -87,6 +87,8 @@ export interface PbixViewOptions {
   worker?: () => Worker;
   /** Shows a full screen button that calls this; the host then reports the state with setReadingMode. */
   onFullscreen?: () => void;
+  /** Optional host content in the bottom toolbar, outside the report and its exports. */
+  footerStart?: HTMLElement;
 }
 export interface PbixViewHandle {
   reportState(): string;
@@ -651,7 +653,7 @@ class View {
     this.zoomSlider.setAttribute('aria-label', this.s.zoom);
     this.zoomSlider.addEventListener('input', () => this.setZoom(Number(this.zoomSlider.value) / 100));
     this.zoomBox.append(this.zoomSlider, this.zoomLabel);
-    const bar = h('div', { class: 'pv-bottombar' }, this.revealButton,h('span', { class: 'pv-grow' }), this.zoomBox);
+    const bar = h('div', { class: 'pv-bottombar' }, this.o.footerStart, this.revealButton, h('span', { class: 'pv-grow' }), this.zoomBox);
     if (this.o.onFullscreen) {
       const b = h('button', { type: 'button', class: 'pv-bbtn', 'aria-pressed': 'false', title: this.s.fullscreen, 'aria-label': this.s.fullscreen, onclick: () => this.o.onFullscreen!() });
       b.innerHTML = icon('<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>');

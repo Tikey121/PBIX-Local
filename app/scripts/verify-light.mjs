@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { checkOpening } from './verify-state.mjs'
+import { checkAuthor, checkFooter } from './verify-author.mjs'
 import { fixture, inspectLight, light, ready, verifyLight } from './verify-visible.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -191,6 +192,7 @@ async function verifyCorporate(page,create){
     for(const width of [320,480,640,768,850,1024,1440]){
       await page.setViewportSize({width,height:1000})
       await ready(page)
+      await checkFooter(page)
       await checkCanada(page)
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     }
@@ -233,11 +235,14 @@ async function verify(){
     }
     const page=await create(false)
     await page.goto(origin)
+    await checkAuthor(page)
     await checkOpening(page)
     await verifyLightOnly(page,'app')
     const off=await create(true)
     try {
       await inspectLight(off,path.join(out,'app-clear-light.html'))
+      await checkAuthor(off)
+      await checkFooter(off)
       assert.equal(await off.locator('.pv-opt input:checked').count(),0)
       if(corp){
         await inspectLight(off,path.join(out,'app-all-light.html'))

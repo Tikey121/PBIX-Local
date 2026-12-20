@@ -4,6 +4,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const root = path.resolve(__dirname, '..', 'dist')
+const appId = 'local.tikey.pbixviewer'
+const icon = path.join(app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '..', 'build'), 'PBIX-Local.ico')
+if (process.platform === 'win32') app.setAppUserModelId(appId)
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -73,6 +76,7 @@ async function createWindow() {
     autoHideMenuBar: true,
     backgroundColor: '#20282e',
     title: 'PBIX Local',
+    icon,
     webPreferences: {
       offscreen: process.env.PBIX_TEST_HIDDEN === '1',
       backgroundThrottling: process.env.PBIX_TEST_HIDDEN !== '1',
@@ -81,6 +85,20 @@ async function createWindow() {
       sandbox: true,
     },
   })
+  if (process.platform === 'win32' && app.isPackaged) {
+    // A portable EXE extracts to a different directory on every start. Keep
+    // Windows shortcuts pointed at the launcher, not the temporary runtime.
+    const launcher = process.env.PORTABLE_EXECUTABLE_FILE
+    const portable = launcher && /^[a-z]:\\[^"\r\n]+\.exe$/i.test(launcher) && fs.existsSync(launcher)
+    const file = portable ? launcher : process.execPath
+    window.setAppDetails({
+      appId,
+      appIconPath: file,
+      appIconIndex: 0,
+      relaunchCommand: '"' + file + '"' + (offlineOnly ? ' --offline-only' : ''),
+      relaunchDisplayName: 'PBIX Local',
+    })
+  }
   if (offlineOnly) {
     window.webContents.session.webRequest.onBeforeRequest(
       { urls: ['http://*/*','https://*/*','ws://*/*','wss://*/*'] },

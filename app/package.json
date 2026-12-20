@@ -1,7 +1,7 @@
 {
   "name": "pbix-local",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Автономный интерактивный просмотрщик Power BI PBIX — Tikey121",
   "author": "Tikey121",
   "type": "module",
@@ -104,7 +104,14 @@
       "electron/main.cjs",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "build/PBIX-Local.ico",
+        "to": "PBIX-Local.ico"
+      }
+    ],
     "win": {
+      "icon": "build/PBIX-Local.ico",
       "target": "portable"
     },
     "portable": {

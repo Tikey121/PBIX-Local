@@ -19,6 +19,12 @@ docs/screenshots/*-print.png
 *.csv
 *.log
 *.local
+# Windows code signing uses the personal certificate store. Never stage keys.
+*.pfx
+*.p12
+*.pvk
+*.key
+*.pem
 **/.npm-cache/
 **/test-output/
 app/release*/

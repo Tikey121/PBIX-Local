@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { FileBarChart, PackageCheck, X } from 'lucide-react'
+import { PackageCheck, X } from 'lucide-react'
+import logo from './assets/pbix-local.png?inline'
 import InlinePbixWorker from 'pbixview/worker?worker&inline'
 import './index.css'
 import './App.css'
@@ -51,7 +52,7 @@ export function ExportViewer() {
     <main className="app-shell is-open">
       <header className="topbar">
         <div className="brand brand-static">
-          <span className="brand-mark" aria-hidden="true"><FileBarChart size={22} strokeWidth={1.8} /></span>
+          <img className="brand-mark" src={logo} alt="" />
           <span className="brand-name">PBIX <strong>LOCAL</strong></span>
         </div>
         {opened && (

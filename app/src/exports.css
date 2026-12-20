@@ -112,6 +112,13 @@
   .go-preview .screen-footer .button {padding:4px 7px;font-size:12px;min-height:32px}
 }
 
+/* A saved report has no file-management buttons. Keep its identity on phones. */
+@media(max-width:760px) {
+  .app-shell.is-open .brand.brand-static {display:inline-flex}
+  .app-shell.is-open .brand-static .brand-name {display:inline}
+  .app-shell.is-open .brand-static ~ .topbar-actions {width:auto}
+}
+
 .go-calc,.go-slice button{color:#15604f;font-weight:700;padding:6px 12px;font-size:13px}
 .go-slice{padding:6px 12px;border-top:1px solid #dbe6ea;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .go-slice button{margin-left:auto}

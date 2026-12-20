@@ -3,13 +3,11 @@ import { beginExport } from 'pbixview'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import PbixWorker from 'pbixview/worker?worker'
 import {
-  ArrowUpRight,
   Bookmark,
   Check,
   ChevronRight,
   Download,
   PanelsTopLeft,
-  FileBarChart,
   FileUp,
   FolderOpen,
   HardDrive,
@@ -25,6 +23,8 @@ import {
 import './App.css'
 import './exports.css'
 import { EngineView, type OpenedFile } from './EngineView'
+import { AuthorSignature } from './AuthorSignature'
+import logo from './assets/pbix-local.png?inline'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { allHtmlExports } from './exportModes'
 import { GoExport } from './GoExport'
@@ -184,7 +184,7 @@ function App() {
 
       <header className="topbar">
         <button className="brand" type="button" onClick={closeFile} aria-label={t.brandHome}>
-          <span className="brand-mark" aria-hidden="true"><FileBarChart size={22} strokeWidth={1.8} /></span>
+          <img className="brand-mark" src={logo} alt="" />
           <span className="brand-name">PBIX <strong>LOCAL</strong></span>
         </button>
 
@@ -317,9 +317,7 @@ function App() {
 
           <footer className="welcome-footer">
             <span><LockKeyhole size={14} /> {t.memory}</span>
-            <span className="fork-credit">
-              {t.fork} · <a aria-disabled={offlineOnly} onClick={event => { if (offlineOnly) event.preventDefault() }} href="https://github.com/Tikey121" target="_blank" rel="noreferrer">{t.source} <ArrowUpRight size={14} /></a>
-            </span>
+            <AuthorSignature t={t} />
           </footer>
         </section>
       ) : (
