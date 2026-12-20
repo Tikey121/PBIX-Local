@@ -44,7 +44,7 @@ export interface Bookmark {
   /** What slicers have chosen, by visual id. */
   slicers: Map<string, Json>;
 }
-export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string; /** The page colour as written (literal or theme colour). */ paint?: Json; kind: 'page' | 'tooltip' | 'drillthrough'; /** Fields a drillthrough page takes from the page it is reached from. */ drill: FieldExpr[] }
+export interface Page { name: string; title: string; w: number; h: number; hidden: boolean; visuals: Visual[]; filters: Filter[]; background?: string; /** The page colour as written (literal or theme colour). */ paint?: Json; backdrop?: { name: string; sizing: string; opacity: number }; kind: 'page' | 'tooltip' | 'drillthrough'; /** Fields a drillthrough page takes from the page it is reached from. */ drill: FieldExpr[] }
 export interface Report { bookmarks: Bookmark[]; pages: Page[]; filters: Filter[]; theme: string[]; images: Map<string, Uint8Array>; /** Custom visual packages by visual type. */ custom: Map<string, Uint8Array> }
 
 const parseJson = (v: unknown): Json => { if (typeof v !== 'string') return v ?? undefined; try { return JSON.parse(v); } catch { return undefined; } };
@@ -136,15 +136,29 @@ export function readReport(files: Map<string, Uint8Array>): Report | undefined {
   }
   let report: Report | undefined;
   const old = files.get('Report/Layout');
-  if (old) report = fromLayout(parseJson(decodeText(old).replace(/^\ufeff/, '')));
+  const layout = old ? parseJson(decodeText(old).replace(/^\ufeff/, '')) : undefined;
+  if (old) report = fromLayout(layout);
   else if (files.has('Report/definition/report.json')) report = fromDefinition(files);
   if (!report) return undefined;
   report.images = images;
   report.custom = custom;
-  // The theme in use, then the base one.
+  // Both shared built-in themes and user themes can override the base theme.
+  const definition = files.get('Report/definition/report.json');
+  const styles = layout ? parseJson(layout.config) : definition && parseJson(decodeText(definition).replace(/^\ufeff/, ''));
+  const active = styles?.themeCollection?.customTheme?.name;
+  const themeName = typeof active === 'string' ? active.toLowerCase().replace(/\.json$/, '') : '';
   const themes = [...files.keys()].filter(k => /^Report\/StaticResources\/.*\.json$/i.test(k));
-  const own = themes.find(k => /RegisteredResources/i.test(k)) ?? themes[0];
-  if (own) { const t = parseJson(decodeText(files.get(own)!)); if (Array.isArray(t?.dataColors)) theme.push(...t.dataColors.filter((c: Json) => typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c))); }
+  const own = themes.find(k => k.toLowerCase().endsWith('/' + themeName + '.json'));
+  const candidates = [own, ...themes.filter(k => /RegisteredResources|BuiltInThemes/i.test(k) && !/\.topo\.json$/i.test(k)), ...themes.filter(k => /BaseThemes/i.test(k))];
+  for (const key of new Set(candidates)) {
+    if (!key) continue;
+    const t = parseJson(decodeText(files.get(key)!).replace(/^\ufeff/, ''));
+    if (Array.isArray(t?.dataColors)) theme.push(...t.dataColors.filter((c: Json) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)));
+    if (theme.length) break;
+  }
+  if (!theme.length && old && styles?.themeCollection && !styles.themeCollection.baseTheme) {
+    theme.push('#01B8AA', '#374649', '#FD625E', '#F2C80F', '#5F6B6D', '#8AD4EB', '#FE9666', '#A66999');
+  }
   report.theme = theme;
   for (const p of report.pages) p.background = paintOf(p.paint, theme);
   return report;
@@ -158,7 +172,7 @@ function fromLayout(j: Json): Report | undefined {
       const cfg = parseJson(s.config) ?? {};
       return {
         name: s.name ?? '', title: s.displayName ?? s.name ?? '', w: s.width ?? 1280, h: s.height ?? 720,
-        hidden: cfg.visibility === 1, filters: filtersOf(s.filters), paint: pageColor(cfg.objects),
+        hidden: cfg.visibility === 1, filters: filtersOf(s.filters), paint: pageColor(cfg.objects), backdrop: pageBackdrop(cfg.objects),
         // Tooltip pages are type 1; drillthrough pages keep their fields as filters made that way.
         kind: cfg.type === 1 ? 'tooltip' as const : (parseJson(s.filters) ?? []).some((f: Json) => f?.howCreated === 5) ? 'drillthrough' as const : 'page' as const,
         drill: (parseJson(s.filters) ?? []).filter((f: Json) => f?.howCreated === 5).map((f: Json) => fieldOf(f.expression)),
@@ -252,6 +266,15 @@ export function paintOf(c: Json, palette: string[]): string | undefined {
 }
 
 /** The page colour as written: a theme colour is worked out once the theme is read. */
+function pageBackdrop(o: Json): Page['backdrop'] {
+  const props = o?.background?.[0]?.properties;
+  const image = props?.image?.image;
+  const name = image?.url?.expr?.ResourcePackageItem?.ItemName;
+  if (typeof name !== 'string' || !name) return undefined;
+  const sizing = String(lit(image.scaling) ?? 'Fit').toLowerCase();
+  const opacity = 1 - Math.min(100, Math.max(0, Number(lit(props.transparency) ?? 0))) / 100;
+  return { name, sizing, opacity };
+}
 function pageColor(o: Json): Json { return o?.background?.[0]?.properties?.color; }
 
 function fromDefinition(files: Map<string, Uint8Array>): Report {
@@ -284,7 +307,7 @@ function fromDefinition(files: Map<string, Uint8Array>): Report {
         });
       }
       const binding = p.pageBinding, kind = p.type === 'Tooltip' || binding?.type === 'Tooltip' ? 'tooltip' as const : binding?.type === 'Drillthrough' || p.type === 'Drillthrough' ? 'drillthrough' as const : 'page' as const;
-      return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), paint: pageColor(p.objects), visuals, kind, drill: kind === 'drillthrough' ? (binding?.parameters ?? []).map((x: Json) => fieldOf(x.fieldExpr)) : [] };
+      return { name: id, title: p.displayName ?? id, w: p.width ?? 1280, h: p.height ?? 720, hidden: p.visibility === 'HiddenInViewMode', filters: filtersOf(p.filterConfig?.filters), paint: pageColor(p.objects), backdrop: pageBackdrop(p.objects), visuals, kind, drill: kind === 'drillthrough' ? (binding?.parameters ?? []).map((x: Json) => fieldOf(x.fieldExpr)) : [] };
     }),
   };
 }

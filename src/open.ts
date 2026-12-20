@@ -1,6 +1,7 @@
 // Opening a file in a worker: the columns are decoded there and sent back as plain arrays.
 import { DateTime, type ColumnData, type Value } from 'daxlang';
 import { Protected, readPbix, type PbixFile } from './file.js';
+import { calendarMode } from './fill.js';
 
 /** Cells decoded in the worker at most; bigger models are opened on the page. */
 const BUDGET = 300e6;
@@ -24,9 +25,15 @@ function unpackDict(c: PackedColumn): Value[] {
 }
 
 /** In the worker: read the file and decode every column, ready to post. The worker keeps its own copy, for formulas. */
-export function packFile(bytes: Uint8Array): { msg: Packed; file?: PbixFile } {
+function readView(bytes: Uint8Array, stored: boolean) {
+  const file = readPbix(bytes);
+  if (file.model) file.calendar = calendarMode(file.model, stored);
+  return file;
+}
+
+export function packFile(bytes: Uint8Array, stored = false): { msg: Packed; file?: PbixFile } {
   let file: PbixFile;
-  try { file = readPbix(bytes); } catch (e) { return { msg: { error: (e as Error).message, locked: e instanceof Protected } }; }
+  try { file = readView(bytes, stored); } catch (e) { return { msg: { error: (e as Error).message, locked: e instanceof Protected } }; }
   const tables = file.model?.tables ?? [];
   if (tables.reduce((n, t) => n + t.rows * t.columns.length, 0) > BUDGET) return { msg: { big: true } };
   const cols: PackedColumn[] = [];
@@ -59,11 +66,11 @@ function unpack(p: { file: PbixFile; cols: PackedColumn[] }): PbixFile {
  * Reads the file in a worker when one is given, so the page stays responsive; on the page otherwise.
  * The worker is handed back when it keeps the file, to work out formulas.
  */
-export function openFile(bytes: Uint8Array, worker?: () => Worker): Promise<{ file: PbixFile; worker?: Worker }> {
+export function openFile(bytes: Uint8Array, worker?: () => Worker, stored = false): Promise<{ file: PbixFile; worker?: Worker }> {
   let w: Worker;
-  try { if (!worker) throw 0; w = worker(); } catch { return Promise.resolve().then(() => ({ file: readPbix(bytes) })); }
+  try { if (!worker) throw 0; w = worker(); } catch { return Promise.resolve().then(() => ({ file: readView(bytes, stored) })); }
   return new Promise((resolve, reject) => {
-    const here = () => { try { resolve({ file: readPbix(bytes) }); } catch (e) { reject(e); } };
+    const here = () => { try { resolve({ file: readView(bytes, stored) }); } catch (e) { reject(e); } };
     w.onmessage = (e: MessageEvent<Packed>) => {
       w.onmessage = null;
       const m = e.data;
@@ -73,6 +80,6 @@ export function openFile(bytes: Uint8Array, worker?: () => Worker): Promise<{ fi
     };
     // A worker that cannot start: read on the page.
     w.onerror = ev => { ev.preventDefault?.(); w.terminate(); here(); };
-    w.postMessage({ open: bytes });
+    w.postMessage({ open: bytes, stored });
   });
 }

@@ -136,6 +136,8 @@ a:focus-visible {
   background: var(--accent);
   box-shadow: 0 0 0 3px oklch(0.86 0.16 108 / 0.12);
 }
+.calendar-mode { margin-right: auto; display: flex; align-items: center; gap: 12px; font-size: 12px; }
+.calendar-mode button { border: 0; color: var(--ink); background: none; text-decoration: underline; }
 
 .topbar-actions {
   display: flex;
@@ -291,6 +293,16 @@ a:focus-visible {
   color: oklch(0.39 0.12 35);
   border-bottom: 1px solid oklch(0.84 0.07 50);
   font-size: 13px;
+}
+
+.app-shell.is-open .notice[role="status"] {
+  position: fixed;
+  top: 74px;
+  right: 16px;
+  z-index: 40;
+  border-radius: 8px;
+  max-width: min(460px, 95vw);
+  box-shadow: 0 3px 18px #0002;
 }
 
 .notice button {
@@ -618,7 +630,7 @@ a:focus-visible {
 }
 
 .pbix-viewer .pv-root {
-  font-family: 'Manrope', sans-serif;
+  font-family: 'Segoe UI', 'Manrope', sans-serif;
 }
 
 .dialog-backdrop {
@@ -838,6 +850,8 @@ dialog.export-confirm {
   .viewer-local-badge {
     display: none;
   }
+  .viewer-local-badge:has(.calendar-mode) { display: flex; height: auto; padding: 6px; font-size: 0; }
+  .viewer-local-badge:has(.calendar-mode) > span { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

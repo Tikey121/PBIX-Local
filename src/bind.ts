@@ -24,6 +24,45 @@ export interface Data {
   truncated: boolean;
 }
 
+/** A missing foreign key creates a virtual blank row on the lookup side.
+ * A bidirectional one-to-one extension of that lookup must see the same blank,
+ * otherwise an expanded FILTER(fact, ...) drops all unmatched rows. Keep this
+ * compatibility shim local to each daxlang store, including role-specific ones.
+ * The check stays lazy: large columns can be owned exclusively by the worker. */
+function shareUnknownMembers(engine: Engine): Engine {
+  type Table = Engine['store']['tabs'][number];
+  const seen = new Set<Table>();
+  for (const table of engine.store.tabs) {
+    if (seen.has(table)) continue;
+    const component = new Set([table]);
+    for (const t of component) {
+      seen.add(t);
+      for (const r of t.rels) if (r.one2one && r.def.active && r.def.both) component.add(r.other(t));
+    }
+    if (component.size < 2) continue;
+    const incoming = engine.store.rels.filter(r => !r.many2many && component.has(r.to));
+    let blank: boolean | undefined;
+    const hasBlank = () => {
+      if (blank !== undefined) return blank;
+      blank = incoming.some(r => r.rowMap.includes(r.to.rows));
+      if (blank) for (const r of incoming) {
+        if (!r.one2one || !r.def.active || !r.def.both || !component.has(r.from)) continue;
+        // Explicit dimension filters must reject the unknown row unless they
+        // include BLANK. Map the virtual row just like any other member.
+        const actual = r.rowMap;
+        if (actual.length !== r.from.rows) continue;
+        const extended = new Int32Array(actual.length + 1);
+        extended.set(actual);
+        extended[actual.length] = r.to.rows;
+        Object.defineProperty(r, 'rowMap', { configurable:true, value:extended });
+      }
+      return blank;
+    };
+    for (const t of component) Object.defineProperty(t, 'blank', { configurable: true, get: hasBlank });
+  }
+  return engine;
+}
+
 export class Binding {
   engine: Engine;
   /** The engine with every row; `engine` may be a role's view of it. */
@@ -34,14 +73,14 @@ export class Binding {
   /** Sends the work away while a visual is drawn (see remote.ts). */
   remote?: Remote;
   constructor(readonly model: PbixModel) {
-    this.engine = this.full = new Engine(model);
+    this.engine = this.full = shareUnknownMembers(new Engine(model));
     for (const t of model.tables) for (const c of t.columns) this.cols.set(`${t.name}\u0001${c.name}`.toLowerCase(), c);
   }
   /** Show the data as a role sees it, or every row when no role is given. */
   viewAs(filters?: { table: string; expression: string }[], user?: string) {
     // With a worker, the role is applied there, where the rows are.
     if (this.remote) { this.remote.reset({ viewAs: [filters, user] }); this.orders.clear(); return; }
-    this.engine = filters ? this.full.secure(filters, user) : this.full;
+    this.engine = filters ? shareUnknownMembers(this.full.secure(filters, user)) : this.full;
   }
   /** Work done away from the page while drawing, if a worker is there. */
   off<T>(op: string, args: unknown[], local: () => T): T { return this.remote ? this.remote.run(op, args, local) : local(); }

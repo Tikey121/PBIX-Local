@@ -8,6 +8,7 @@ import { fillCalculated } from './fill.js';
 export interface PbixFile {
   model?: PbixModel; modelError?: string; report?: Report; queries: MQuery[];
   reportError?: boolean;
+  calendar?: 'current' | 'stored' | 'unavailable';
   /** The data is on a server (a live connection). */
   live: boolean;
   /** A template or a project without its data cache: the tables have no rows. */

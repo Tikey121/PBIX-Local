@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { createPbixView, type PbixViewHandle } from 'pbixview'
+import { createPbixView, type PbixFile, type PbixViewHandle } from 'pbixview'
 import { Fullscreen, LockKeyhole, X } from 'lucide-react'
 import { getShellStrings, RU, type Language } from './i18n'
 
 import { offlineOnly } from './offline'
 
 export type OpenedFile = {
+  id?: number
   bytes: Uint8Array
   name: string
   size: number
@@ -21,13 +22,15 @@ type EngineViewProps = {
   opened: OpenedFile
   language: Language
   workerFactory: () => Worker
-  onReady?: (file: OpenedFile) => void
+  onReady?: (file: OpenedFile | null) => void
   stateRef?: React.RefObject<(() => string) | null>
   initialState?: string
 }
 
 export function EngineView({ opened, language, workerFactory, onReady, stateRef, initialState }: EngineViewProps) {
   const [onlinePrompt, setOnlinePrompt] = useState<OnlinePrompt | null>(null)
+  const [mode, setCalendar] = useState<PbixFile['calendar']>()
+  const [currentState, setReload] = useState(initialState)
   const viewerRef = useRef<HTMLDivElement>(null)
   const sectionRef = useRef<HTMLElement>(null)
   const handleRef = useRef<PbixViewHandle | null>(null)
@@ -38,7 +41,8 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
     if (!viewerRef.current) return
     const container = viewerRef.current
     const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
-      initialState,
+      initialState: currentState,
+      onCalendar: setCalendar,
       onReady: () => onReady?.(opened),
       worker: workerFactory,
       allowOnline: (what, hosts, sizeMb) => offlineOnly ? Promise.resolve(false) : new Promise<boolean>((resolve) => {
@@ -61,11 +65,20 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
       handleRef.current = null
       container.replaceChildren()
     }
-  }, [opened, workerFactory, onReady, stateRef, initialState])
+  }, [opened, workerFactory, onReady, stateRef, currentState])
 
   useEffect(() => {
     handleRef.current?.setLanguage(language, language === 'ru' ? RU : undefined)
-  }, [language, opened, workerFactory, onReady, stateRef, initialState])
+  }, [language, opened, workerFactory, onReady, stateRef, currentState])
+
+  const switchCalendar = () => {
+    if (!handleRef.current) return
+    const state = JSON.parse(handleRef.current.reportState())
+    state.storedCalendar = mode !== 'stored'
+    onReady?.(null)
+    setCalendar(undefined)
+    setReload(JSON.stringify(state))
+  }
 
   useEffect(() => {
     const syncFullscreen = () => handleRef.current?.setReadingMode(Boolean(document.fullscreenElement))
@@ -93,7 +106,13 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
   return (
     <>
       <section ref={sectionRef} className="viewer-shell" aria-label={`${t.viewerLabel} ${opened.name}`}>
-        <div className="viewer-local-badge"><span aria-hidden="true" /> {offlineOnly ? t.offlineOnly : t.localProcessing}</div>
+        <div className="viewer-local-badge">
+          {mode && <div className="calendar-mode">
+            {mode === 'current' ? t.currentCalendar : mode === 'stored' ? t.storedCalendar : t.unavailableCalendar}
+            {mode !== 'unavailable' && <button type="button" onClick={switchCalendar}>{mode === 'current' ? t.useStored : t.useCurrent}</button>}
+          </div>}
+          <span aria-hidden="true" /> {offlineOnly ? t.offlineOnly : t.localProcessing}
+        </div>
         <div ref={viewerRef} className="pbix-viewer" />
       </section>
 

@@ -91,6 +91,11 @@ try {
   await checkStoreState(page)
   await page.getByRole('button', { name: 'RU', exact: true }).click()
   await verifyTables(page, 'portable')
+  if (process.env.PBIX_COMPARE_DIR) {
+    const { compareReports } = await import('./compare-layout.mjs')
+    const dir = process.env.PBIX_COMPARE_DIR
+    await compareReports(fs.readdirSync(dir).filter(n => /\.pbix$/i.test(n)).map(f => path.join(dir,f)), page)
+  }
   console.log(JSON.stringify(result, null, 2))
   if (result.openedReport !== 'store-sales.pbix' || !result.reportRendered || result.language !== 'en' || !forkText?.includes('Tikey121') || forkHref !== 'https://github.com/Tikey121' || legacyForkText || externalRequests.length || errors.length) process.exitCode = 1
 } finally {

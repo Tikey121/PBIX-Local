@@ -1,5 +1,5 @@
 // A model read without data (template, project): its calculated tables and columns worked out here.
-import { Ctx, Engine, type ColumnData, type ColumnType, type Value } from 'daxlang';
+import { Ctx, DateTime, Engine, type ColumnData, type ColumnType, type Value } from 'daxlang';
 import type { PbixModel, PbixTable } from './model.js';
 
 function encode(vals: Value[]): ColumnData {
@@ -17,6 +17,55 @@ function encode(vals: Value[]): ColumnData {
 function typeOf(vals: Value[]): ColumnType {
   const v = vals.find(x => x !== null);
   return typeof v === 'string' ? 'string' : typeof v === 'boolean' ? 'boolean' : typeof v === 'number' ? (vals.every(x => x === null || Number.isInteger(x)) ? 'int' : 'double') : v === undefined ? 'unknown' : 'dateTime';
+}
+
+/**
+ * Re-evaluate local DAX calendars that use TODAY without refreshing any source.
+ * A date key must cover exactly the saved rows, regardless of storage order.
+ * Keep the cached table on any mismatch instead of guessing at relationships.
+ */
+export function calendarMode(model: PbixModel, stored: boolean): 'current' | 'stored' | 'unavailable' | undefined {
+  const calendars = model.tables.filter(t => t.calculated && t.rows && t.expression &&
+    /\bTODAY\s*\(/i.test(t.expression) && /\bCALENDAR\s*\(/i.test(t.expression));
+  if (!calendars.length) return;
+  if (stored) return 'stored';
+  const updates: (() => void)[] = [];
+  try {
+    for (const t of calendars) {
+      if (t.rows > 100000 || !t.columns.every(c => c.kind === 'data')) return 'unavailable';
+      const result = new Engine(model).table(t.expression!, new Ctx(), 5000);
+      if (result.rows.length !== t.rows) return 'unavailable';
+      const names = result.columns.map(c => c.replace(/^.*\[(.*)\]$/, '$1').toLowerCase());
+      const date = t.columns.find(c => c.name.toLowerCase() === 'date' && c.type === 'dateTime');
+      const index = names.indexOf('date');
+      if (!date || index < 0 || new Set(names).size !== names.length) return 'unavailable';
+      const rows = new Map<number, Value[]>();
+      for (const row of result.rows) {
+        const d = row[index];
+        if (!(d instanceof DateTime) || rows.has(d.v)) return 'unavailable';
+        rows.set(d.v, row);
+      }
+      const { codes, dict } = date.data();
+      if (new Set(codes).size !== t.rows) return 'unavailable';
+      const ordered = Array.from(codes, code => {
+        const v = dict[code];
+        if (!(v instanceof DateTime) || !rows.has(v.v)) throw new Error('Calendar keys differ');
+        return rows.get(v.v)!;
+      });
+      for (const c of t.columns) {
+        const i = names.indexOf(c.name.toLowerCase());
+        if (i < 0) return 'unavailable';
+        if (c === date) continue;
+        const values = ordered.map(row => row[i]);
+        // Never replace a populated column with an unsupported/empty DAX result.
+        if (values.every(v => v == null) && c.data().dict.length) return 'unavailable';
+        const data = encode(values);
+        updates.push(() => { c.data = () => data; });
+      }
+    }
+  } catch { return 'unavailable'; }
+  for (const apply of updates) apply();
+  return 'current';
 }
 
 const empty = (t: PbixTable) => t.rows === 0 && t.columns.every(c => c.data().dict.length === 0);

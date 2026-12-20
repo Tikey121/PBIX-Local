@@ -1,2 +1,2 @@
-8dac0be3c893566ef784014ea2ffae30205768c784b9a0af6dbbaa1b512d539d  PBIX-Local-1.5.0-portable.exe
-827efb52edb38d7328e3f1a64a72549bb466953b62e7a9deb78f6ad2f749b053  PBIX-Local-1.5.0-Offline.zip
+724290c91c29164b3b66e9d9819939b0d2a08ecb2af01fe75e7e7f1d2252918b  PBIX-Local-1.5.1-portable.exe
+68946d6fdc80b017b485f49a95c41cb548049e746a24449f29ca8cfce0e6d83e  PBIX-Local-1.5.1-Offline.zip

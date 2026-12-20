@@ -1,7 +1,7 @@
 {
   "name": "pbix-local",
   "private": true,
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Автономный интерактивный просмотрщик Power BI PBIX — Tikey121",
   "author": "Tikey121",
   "type": "module",

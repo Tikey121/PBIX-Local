@@ -3,7 +3,7 @@
 import type { FeatureCollection, Feature, Geometry } from 'geojson';
 import { addCountryNames, countryId, stateId } from './places.js';
 
-export interface Spot { place?: string; lat?: number | null; lon?: number | null; size: number | null; color: number | null; series?: string; tip: string }
+export interface Spot { place?: string; lat?: number | null; lon?: number | null; size: number | null; color: number | null; fill?: string; series?: string; tip: string }
 type Shapes = { features: Feature<Geometry, { name: string }>[]; byId: Map<string, Feature<Geometry, { name: string }>> };
 
 let world: Promise<Shapes> | undefined, usa: Promise<Shapes> | undefined;
@@ -66,7 +66,7 @@ export async function drawMap(spots: Spot[], opts: { w: number; h: number; fille
     const d = path(f as any);
     if (!d) continue;
     const s = f.id !== undefined ? byId.get(String(f.id)) : undefined;
-    const p = el('path', { d, fill: opts.filled && s ? shade(s.color ?? s.size) : 'var(--pv-landfill, #e3e6ea)', stroke: '#fff', 'stroke-width': 0.5 });
+    const p = el('path', { d, fill: opts.filled && s ? s.fill ?? shade(s.color ?? s.size) : 'var(--pv-landfill, #e3e6ea)', stroke: '#fff', 'stroke-width': 0.5 });
     if (s) { p.append(title(s.tip)); if (opts.onPick && s.place) { p.classList.add('pv-click'); p.addEventListener('click', () => opts.onPick!(s.place!)); } }
     land.append(p);
   }

@@ -12,6 +12,12 @@ export function svg(tag: string, a: Attrs = {}, ...kids: (Node | string)[]): SVG
 }
 export interface Series { /** The part picked elsewhere on the page, drawn over the faded whole. */ hl?: (number | null)[]; /** A colour per point, from a formatting rule. */ colors?: (string | undefined)[]; name: string; values: (number | null)[]; color: string; format?: string; line?: boolean; second?: boolean }
 export interface ChartData { labels: string[]; series: Series[]; w: number; h: number; legend?: boolean }
+export interface Series {
+  stepped?: boolean;
+  dash?: string;
+  marker?: boolean;
+  strokeWidth?: number;
+}
 
 export const toNum = (v: Value): number | null => (v === null || typeof v === 'string' ? null : typeof v === 'boolean' ? Number(v) : v instanceof DateTime ? v.v : Number.isFinite(v) ? v : null);
 
@@ -24,13 +30,27 @@ export function short(n: number, f?: string): string {
   if (a >= 1e9) return cut(1e9, 'bn');
   if (a >= 1e6) return cut(1e6, 'M');
   if (a >= 1e4) return cut(1e3, 'K');
-  return cut(1, '');
+  return sign + String(Number(n.toFixed(2)));
 }
 export function show(v: Value, f?: string): string {
   if (v === null) return '';
   if (typeof v === 'number') {
     if (!Number.isFinite(v)) return Number.isNaN(v) ? 'NaN' : v > 0 ? 'Infinity' : '-Infinity';
-    return f ? format(v, f) : Number.isInteger(v) ? v.toLocaleString('en-US') : v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    if (f) {
+      // Very long optional fractions can make the library's decimal shift
+      // produce a second exponent. Retain fixed places and trim insignificant #.
+      if (f.includes('####')) {
+        const places = Math.max(0, 15 - String(Math.trunc(Math.abs(v))).length);
+        const limit = /[$€£¥]/.test(f) ? Math.min(4, places) : places;
+        f = f.replace(/\.(0*)(#{4,})/g, (_, zeros: string, digits: string) => {
+          const fraction = zeros + digits.slice(0, Math.max(0, limit - zeros.length));
+          return fraction ? '.' + fraction : '';
+        });
+      }
+      const result = format(v, f);
+      if (!result.includes('NaN')) return result;
+    }
+    return Number.isInteger(v) ? v.toLocaleString('en-US') : v.toLocaleString('en-US', { maximumFractionDigits: 2 });
   }
   if (v instanceof DateTime && f) { const day = Math.abs(v.v - Math.round(v.v)) < 1e-9 && /^(G|General Date)$/i.test(f); return format(v, day ? 'Short Date' : f.replace(/^G$/, 'General Date')); }
   return typeof v === 'boolean' ? (v ? 'True' : 'False') : text(v);
@@ -69,6 +89,13 @@ export type Stack = 'none' | 'stacked' | 'full';
 /** A line across the value axis: a constant, an average, a trend. */
 export interface RefLine { value?: number; color: string; label?: string; dash?: boolean; /** A trend: a value per category instead. */ values?: (number | null)[]; second?: boolean; /** A forecast's confidence band, by category. */ band?: { lo: (number | null)[]; hi: (number | null)[] } }
 export interface BarOptions { horizontal?: boolean; stack?: Stack; area?: boolean; onPick?: (i: number) => void; picked?: Set<number>; labels?: boolean; refs?: RefLine[] }
+export interface BarOptions {
+  logarithmic?: boolean;
+  hideValues?: boolean;
+  hideCategory?: boolean;
+  totalLabels?: boolean;
+  categoryGroups?: string[];
+}
 
 /** Columns, bars, lines, areas and their mixtures. */
 export function axisChart(c: ChartData, o: BarOptions): SVGElement {
@@ -101,11 +128,12 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
   for (const r of o.refs ?? []) if (!r.second && r.band) for (const v of [...r.band.lo, ...r.band.hi]) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const fmt = stack === 'full' ? '0%' : main[0]?.format;
   if (o.horizontal) {
-    const lw = Math.min(c.w * 0.4, Math.max(20, ...c.labels.map(l => textW(l))) + 8), axis = 18, t = ticks(lo, hi, Math.max(2, Math.floor((c.w - lw) / 80)));
-    const x0 = lw, x1 = c.w - 26, a = t[0], z = t.at(-1)!, X = (v: number) => x0 + ((v - a) / (z - a || 1)) * (x1 - x0);
+    const lw = Math.min(c.w * 0.4, Math.max(20, ...c.labels.map(l => textW(l))) + 16), axis = 18, t = ticks(lo, hi, Math.max(2, Math.floor((c.w - lw) / 80)));
+    const x0 = lw, x1 = c.w - (o.labels && bars.length === 1 ? 52 : 26), a = t[0], z = t.at(-1)!, X = (v: number) => x0 + ((v - a) / (z - a || 1)) * (x1 - x0);
     const rowH = Math.max(stack === 'none' ? 8 + 8 * bars.length : 18, (c.h - top - axis) / Math.max(1, n)), H = top + rowH * n + axis;
     root.setAttribute('viewBox', `0 0 ${c.w} ${H}`);
     root.setAttribute('height', String(Math.round(H)));
+    root.setAttribute('preserveAspectRatio','xMinYMin meet');
     for (const r of o.refs ?? []) if (r.value !== undefined && r.value >= a && r.value <= z) root.append(svg('line', { x1: X(r.value), x2: X(r.value), y1: top, y2: H - axis, stroke: r.color, 'stroke-width': 1.5, ...(r.dash ? { 'stroke-dasharray': '4 3' } : {}) }, tip(r.label ?? '')), ...(r.label ? [svg('text', { x: X(r.value) + 3, y: top + 10, class: 'pv-t pv-lab', style: `fill:${r.color}` }, r.label)] : []));
     for (const k of t) root.append(svg('line', { x1: X(k), x2: X(k), y1: top, y2: H - axis, class: 'pv-grid' }), svg('text', { x: X(k), y: H - 5, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, short(k, fmt)));
     c.labels.forEach((l, i) => {
@@ -121,28 +149,53 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
         const hv = s.hl ? s.hl[i] ?? 0 : undefined, yy = stack === 'none' ? y0 + k * each : y0, hh = Math.max(1, each - (stack === 'none' ? 1 : 0));
         g.append(svg('rect', { x: Math.min(X(from), X(to)), y: yy, width: Math.max(0.5, Math.abs(X(to) - X(from))), height: hh, fill: s.colors?.[i] ?? s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
         if (hv) g.append(svg('rect', { x: Math.min(X(from), X(from + hv)), y: yy, width: Math.max(0.5, Math.abs(X(from + hv) - X(from))), height: hh, fill: s.colors?.[i] ?? s.color, 'pointer-events': 'none' }));
-        if (o.labels && hh >= 9 && stack === 'none') g.append(svg('text', { x: X(to) + (v >= 0 ? 3 : -3), y: yy + hh / 2 + 4, class: 'pv-t pv-lab', 'text-anchor': v >= 0 ? 'start' : 'end' }, short(s.values[i]!, s.format)));
+        if (o.labels && hh >= 9) {
+          const label = Math.abs(v) < 10000 ? show(s.values[i]!, s.format) : short(s.values[i]!, s.format);
+          const inside = stack !== 'none' && bars.length > 1;
+          if (!inside || Math.abs(X(to) - X(from)) > textW(label) + 4) g.append(svg('text', {
+            x: inside ? (X(from)+X(to))/2 : X(to) + (v >= 0 ? 3 : -3), y: yy + hh / 2 + 4,
+            class: inside ? 'pv-t pv-on' : 'pv-t pv-lab', 'text-anchor': inside ? 'middle' : v >= 0 ? 'start' : 'end',
+          },label));
+        }
       });
       click(g, o, i);
       root.append(g);
     });
     return root;
   }
-  const t = ticks(lo, hi, Math.max(2, Math.floor((c.h - top) / 45))), a = t[0], z = t.at(-1)!;
-  const lw = Math.max(...t.map(k => textW(short(k, fmt)))) + 10;
+  const values = o.logarithmic && !bars.length ? main.flatMap(s => s.values.filter((v): v is number => v !== null)) : [];
+  const log = values.length > 0 && values.every(v => v > 0);
+  let t = ticks(lo, hi, Math.max(2, Math.floor((c.h - top) / 45)));
+  if (log) {
+    const low = Math.floor(Math.log10(Math.min(...values))), high = Math.max(low+1,Math.ceil(Math.log10(Math.max(...values))));
+    t = Array.from({length:high-low+1},(_,i) => 10 ** (low+i));
+  }
+  const a = t[0], z = t.at(-1)!;
+  const lw = o.hideValues ? 8 : Math.max(...t.map(k => textW(short(k, fmt)))) + 10;
   let t2: number[] = [], rw = 8;
   if (seconds.length) { const [p, q] = span(seconds, false); t2 = ticks(p, q, t.length - 1); rw = Math.max(...t2.map(k => textW(short(k, seconds[0].format)))) + 10; }
-  const x0 = lw, x1 = c.w - rw, band = (x1 - x0) / Math.max(1, n), longest = Math.max(0, ...c.labels.map(l => textW(l)));
-  const slant = longest > band * 0.95 && band >= 13, axis = slant ? Math.min(c.h * 0.3, longest * 0.71 + 14, 90) : 18;
-  const y0 = c.h - axis, Y = (v: number) => y0 - ((v - a) / (z - a || 1)) * (y0 - top - 6);
+  const x0 = lw, x1 = c.w - (o.hideValues ? 8 : rw), band = (x1 - x0) / Math.max(1, n), longest = Math.max(0, ...c.labels.map(l => textW(l)));
+  const slant = longest > band * 0.95 && band >= 13, axis = o.hideCategory ? 4 : (slant ? Math.min(c.h * 0.3, longest * 0.71 + 14, 90) : 18) + (o.categoryGroups ? 18 : 0);
+  const ratio = (v: number) => log ? (Math.log10(Math.max(a, v))-Math.log10(a))/(Math.log10(z)-Math.log10(a)) : (v - a) / (z - a || 1);
+  const y0 = c.h - axis, Y = (v: number) => y0 - ratio(v) * (y0 - top - 6);
   const Y2 = (v: number) => y0 - ((v - t2[0]) / (t2.at(-1)! - t2[0] || 1)) * (y0 - top - 6);
-  for (const k of t) root.append(svg('line', { x1: x0, x2: x1, y1: Y(k), y2: Y(k), class: 'pv-grid' }), svg('text', { x: x0 - 5, y: Y(k) + 4, class: 'pv-t pv-dim', 'text-anchor': 'end' }, short(k, fmt)));
-  for (const k of t2) root.append(svg('text', { x: x1 + 5, y: Y2(k) + 4, class: 'pv-t pv-dim' }, short(k, seconds[0].format)));
+  if (!o.hideValues) {
+    for (const k of t) root.append(svg('line', { x1: x0, x2: x1, y1: Y(k), y2: Y(k), class: 'pv-grid' }), svg('text', { x: x0 - 5, y: Y(k) + 4, class: 'pv-t pv-dim', 'text-anchor': 'end' }, log ? show(k) : short(k, fmt)));
+    for (const k of t2) root.append(svg('text', { x: x1 + 5, y: Y2(k) + 4, class: 'pv-t pv-dim' }, short(k, seconds[0].format)));
+  }
+  if (o.categoryGroups && !o.hideCategory) {
+    for (let i=0; i<n;) {
+      let end=i+1;
+      while (end < n && o.categoryGroups[end] === o.categoryGroups[i]) end++;
+      root.append(svg('text',{x:x0+(i+end)*band/2,y:c.h-4,'text-anchor':'middle',class:'pv-t'},clip(o.categoryGroups[i],(end-i)*band-5)));
+      i=end;
+    }
+  }
   // Too many to slant: every few labels, flat.
   const every = Math.max(1, Math.ceil((slant ? 14 : longest + 12) / band));
   c.labels.forEach((l, i) => {
     const cx = x0 + band * (i + 0.5);
-    if (i % every === 0) root.append(slant
+    if (!o.hideCategory && i % every === 0) root.append(slant
       ? svg('text', { x: cx, y: y0 + 10, class: 'pv-t pv-dim', 'text-anchor': 'end', transform: `rotate(-45 ${cx} ${y0 + 10})` }, clip(l, axis * 1.35), tip(l))
       : svg('text', { x: cx, y: y0 + 13, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, l));
     if (!bars.length || o.area) return;
@@ -156,7 +209,10 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
       const hv = s.hl ? s.hl[i] ?? 0 : undefined, xx = cx - bw / 2 + (stack === 'none' ? k * each : 0), ww = Math.max(0.5, each - (stack === 'none' && each > 4 ? 1 : 0));
       g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(to)), width: ww, height: Math.max(0.5, Math.abs(Y(to) - Y(from))), fill: s.colors?.[i] ?? s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
       if (hv) g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(from + hv)), width: ww, height: Math.max(0.5, Math.abs(Y(from + hv) - Y(from))), fill: s.colors?.[i] ?? s.color, 'pointer-events': 'none' }));
-      if (o.labels && stack === 'none' && each >= textW(short(s.values[i]!, s.format)) * 0.8) g.append(svg('text', { x: xx + ww / 2, y: v >= 0 ? Y(to) - 3 : Y(to) + 11, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format)));
+      if (o.labels && each >= textW(short(s.values[i]!, s.format)) * 0.8) {
+        const inside = stack !== 'none', height = Math.abs(Y(to)-Y(from));
+        if (!inside || height > 13) g.append(svg('text', { x: xx + ww / 2, y: inside ? (Y(from)+Y(to))/2+4 : v >= 0 ? Y(to) - 3 : Y(to) + 11, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format)));
+      }
     });
     click(g, o, i);
     root.append(g);
@@ -170,14 +226,24 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
       const real = pts.filter((p): p is [number, number] => !!p);
       if (real.length) {
         const back = stacked ? s.values.map((_, i): [number, number] => [x0 + band * (i + 0.5), yy(under[i])]).reverse() : [[real.at(-1)![0], yy(Math.max(a, 0))], [real[0][0], yy(Math.max(a, 0))]] as [number, number][];
-        root.append(svg('path', { d: `${path([...real, ...back])}Z`, fill: s.color, 'fill-opacity': stacked ? 0.75 : 0.3 }));
+        root.append(svg('path', { d: `${path([...real, ...back])}Z`, fill: s.color, 'fill-opacity': stacked ? 0.42 : 0.3 }));
       }
       if (stacked) s.values.forEach((_, i) => { under[i] += val(s, i) ?? 0; });
     }
-    root.append(svg('path', { d: path(pts), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
-    pts.forEach((p, i) => { if (p) root.append(svg('circle', { cx: p[0], cy: p[1], r: n > 60 ? 4 : 5, fill: s.colors?.[i] ?? s.color, 'fill-opacity': n === 1 || s.colors?.[i] ? 1 : 0 }, tip(`${c.labels[i]}\n${s.name}: ${show(s.values[i], s.format)}`))); });
+    const line: typeof pts = [];
+    for (const p of pts) {
+      const prev = line.at(-1);
+      if (prev && p && s.stepped) { const mid = (prev[0]+p[0])/2; line.push([mid,prev[1]],[mid,p[1]]); }
+      line.push(p);
+    }
+    root.append(svg('path', { d: path(line), fill: 'none', stroke: s.color, 'stroke-width': s.strokeWidth ?? 2, 'stroke-linejoin': 'round', ...(s.dash ? {'stroke-dasharray':s.dash} : {}) }));
+    pts.forEach((p, i) => { if (p) root.append(svg('circle', { cx: p[0], cy: p[1], r: n > 60 ? 3 : 4, fill: s.colors?.[i] ?? s.color, 'fill-opacity': n === 1 || s.marker || s.colors?.[i] ? 1 : 0 }, tip(`${c.labels[i]}\n${s.name}: ${show(s.values[i], s.format)}`))); });
     // Labels on a line, as many as fit.
     if (o.labels && !stacked) { const step = Math.max(1, Math.ceil(40 / band)); pts.forEach((p, i) => { if (p && i % step === 0) root.append(svg('text', { x: p[0], y: p[1] - 7, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format))); }); }
+  }
+  if (o.area && o.totalLabels && stack === 'stacked') {
+    const step = Math.max(1, Math.ceil(42/band));
+    under.forEach((v,i) => { if (!(i % step)) root.append(svg('text',{x:x0+band*(i+.5),y:Math.max(12,Y(v)-5),class:'pv-t pv-lab','text-anchor':'middle'},short(v,fmt))); });
   }
   for (const r of o.refs ?? []) {
     const yy = r.second && t2.length ? Y2 : Y;

@@ -67,6 +67,12 @@ function App() {
 
   const chooseFile = () => inputRef.current?.click()
 
+  useEffect(() => {
+    if (notice !== 'exportReady') return
+    const timer = window.setTimeout(() => setNotice(''), 3600)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
   const read = async (load: () => Promise<OpenedFile>) => {
     const id = ++request.current
     setNotice('')
@@ -75,7 +81,7 @@ function App() {
       const next = await load()
       if (request.current !== id) return
       setReady(null)
-      setOpened(next)
+      setOpened({ ...next, id })
     } catch (e) {
       if (request.current === id) setNotice(e instanceof ProjectError ? e.code : 'readFailed')
     } finally {
@@ -289,7 +295,7 @@ function App() {
           </footer>
         </section>
       ) : (
-        <EngineView opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} stateRef={stateRef} />
+        <EngineView key={opened.id} opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} stateRef={stateRef} />
       )}
     </main>
   )

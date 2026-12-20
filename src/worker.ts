@@ -51,7 +51,7 @@ function step() {
 
 scope.onmessage = e => {
   const m = e.data;
-  if (m.open) { const r = packFile(m.open); file = r.file; scope.postMessage(r.msg); return; }
+  if (m.open) { const r = packFile(m.open, m.stored); file = r.file; scope.postMessage(r.msg); return; }
   if (m.cancel !== undefined) { oldest = m.cancel; return; }
   queue.push(m);
   if (!busy) { busy = true; setTimeout(step, 0); }
