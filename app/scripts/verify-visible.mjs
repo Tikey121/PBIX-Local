@@ -8,7 +8,7 @@ import {zipSync, strToU8, unzipSync, strFromU8} from 'fflate'
 const out = path.resolve(import.meta.dirname,'..','test-output')
 const samples = path.resolve(process.env.PBIX_SAMPLES || path.join(out,'..','..','samples'))
 
-function fixture() {
+export function fixture() {
   const raw = Array.from({length:86},(_,i)=>['Entry '+String(i+1).padStart(3,'0'),(10+i+0.372619).toFixed(6),'Keep','HIDE_COL_'+i])
   raw.push(['HIDE_ROW__SECRET', '33331.56789','Excluded','HIDE_CELL_PRIVATE'])
   const table='HIDE_MODEL_NAME'
@@ -63,7 +63,7 @@ export async function inspectLight(page, dest) {
 export async function screenFile(page, dest, select) {
   await ready(page)
   await page.locator('.screen-excel').click()
-  const preview = page.locator('dialog.screen-preview')
+  const preview = page.locator('dialog[aria-labelledby=screen-title]')
   await preview.waitFor()
   const blocks = preview.locator('.screen-card')
   assert.ok(await blocks.count(), (await preview.innerText()).slice(0,300))
@@ -107,7 +107,7 @@ export async function verifyPrivacy(page, prefix) {
   const table=page.locator('.pv-table')
   assert.equal(await table.locator('tbody tr').count(),86)
   await page.locator('.screen-excel').click()
-  const dialog=page.locator('.screen-preview')
+  const dialog=page.locator('dialog[aria-labelledby=screen-title]')
   await dialog.locator('input[type=checkbox]').uncheck()
   assert.ok(await dialog.locator('.screen-save').isDisabled())
   await dialog.locator('.screen-close').click()

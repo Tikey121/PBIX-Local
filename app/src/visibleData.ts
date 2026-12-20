@@ -7,7 +7,7 @@ type Visible = (el: Element) => Bounds | undefined
 
 // Measure the rendered viewport at click time, including scroll containers,
 // browser zoom, the focused visual and clipping by the report page.
-function visibility(): Visible {
+export function visibility(): Visible {
   const cache = new Map<Element, Bounds | undefined>()
   const screen = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
   const bounds: Visible = el => {
@@ -45,7 +45,7 @@ function transparent(css: string) {
 
 /** Read only direct, fully painted text nodes. Never fall back to innerText
  * on a container, aria-label, SVG title, data attributes or source values. */
-function textShown(el: Element | null, visible: Visible): string {
+export function textShown(el: Element | null, visible: Visible): string {
   if (!el) return ''
   const bounds = visible(el)
   if (!bounds) return ''
@@ -86,7 +86,7 @@ function textShown(el: Element | null, visible: Visible): string {
   return parts.join('').trim()
 }
 
-function screenTable(table: HTMLTableElement, title: string, visible: Visible): ScreenBlock | undefined {
+function screenTable(table: HTMLTableElement, title: string, visible: Visible, meta?: {columns: number[]; depths: number[]}): ScreenBlock | undefined {
   const rows: ScreenCell[][] = []
   const cols = new Set<number>()
   let headerRows = 0, bodyRows = 0
@@ -108,17 +108,19 @@ function screenTable(table: HTMLTableElement, title: string, visible: Visible): 
       bodyRows++
       row.forEach((c,i) => { if (c.text) cols.add(i) })
     }
+    if (meta && !heading) meta.depths.push(Number(tr.dataset.depth ?? -1))
     rows.push(row)
   }
   if (!bodyRows || !cols.size) return
   const indexes = [...cols].sort((a,b) => a-b)
+  if (meta) meta.columns = indexes
   return { title, headerRows, rows:rows.map(row => indexes.map(i=>row[i] ?? {text:''})) }
 }
 
-function snapshotVisual(box: Element, visible: Visible): ScreenBlock | undefined {
+export function snapshotVisual(box: Element, visible: Visible, meta?: {columns: number[]; depths: number[]}): ScreenBlock | undefined {
   const title = textShown(box.querySelector(':scope > .pv-title, :scope > .pv-focushead .pv-title'),visible)
   const table = box.querySelector<HTMLTableElement>('table.pv-table')
-  if (table) return screenTable(table, title, visible)
+  if (table) return screenTable(table, title, visible, meta)
   // Charts and cards contribute only their printed labels. In particular,
   // a point without a label has no numeric value in this workbook.
   const rows: ScreenCell[][] = []

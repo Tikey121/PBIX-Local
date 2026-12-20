@@ -21,6 +21,18 @@ import { ensureStyles } from './styles.js';
 import { Workbook, cell } from './workbook.js';
 import { tableXlsx, sheetName, color, excelFormat, excelValue, type XlsxFilter } from './xlsx.js';
 
+// Kept outside the DOM and the serialized report. Only allow a precomputed
+// category result for a visible numeric measure from the same live page.
+type ChartChoices = { ref: ColumnRef; values: Value[] };
+const chartChoices = new WeakMap<Element, ChartChoices>();
+const cardQueries = new WeakMap<Element, (ref: ColumnRef, value: Value) => Promise<string[] | undefined>>();
+export function previewCardValues(chart: Element, index: number, card: Element) {
+  const choices = chartChoices.get(chart);
+  if (!chart.isConnected || !card.isConnected || chart.closest('.pv-canvas') !== card.closest('.pv-canvas') ||
+      !choices || index < 0 || index >= choices.values.length) return;
+  return cardQueries.get(card)?.(choices.ref, choices.values[index]);
+}
+
 export interface PbixViewOptions {
   /** Presentation UI. The full source file is still required for interactive queries. */
   reportOnly?: boolean;
@@ -688,6 +700,7 @@ class View {
       if (v.tooltipPage) this.tooltips(box, v, p);
       if (plain) this.offload(inner, () => { try { this.drawPlain(v, inner, scale, p); } catch (e) { passOn(e); } }); else this.later(() => this.offload(inner, () => this.drawVisual(v, p, inner, Math.max(20, w - 12), Math.max(20, bh - 10), () => this.drawPage(p, stage))));
     }
+    if (p.hidden || p.kind === 'tooltip') canvas.dataset.privatePage = 'true';
     stage.replaceChildren(this.missedNote, top, canvas);
   }
 
@@ -943,6 +956,15 @@ class View {
     return url;
   }
 
+  // Opaque identifiers only. The shared field can link visible categories in
+  // a snapshot without disclosing a table/column name or its underlying keys.
+  private dimensions = new Map<string, number>();
+  private dimension(ref: ColumnRef) {
+    const key = pickKey(ref);
+    if (!this.dimensions.has(key)) this.dimensions.set(key, this.dimensions.size + 1);
+    return String(this.dimensions.get(key));
+  }
+
   private drawVisual(v: Visual, p: Page, box: HTMLElement, w: number, ht: number, redraw: () => void) {
     if (!this.binding) { box.append(h('p', { class: 'pv-small' }, v.type)); return; }
     let note: string | undefined;
@@ -951,7 +973,8 @@ class View {
       const picks: Picks = new Map(this.picks);
       if (ref) picks.delete(pickKey(ref));
       // The chart a pick was made in keeps all its values and marks the picked one.
-      for (const [k, from] of this.pickFrom) if (from === v.id) picks.delete(k);
+      box.removeAttribute('data-mixed');
+      for (const [k, from] of this.pickFrom) if (from === v.id && picks.delete(k)) box.dataset.mixed = 'true';
       // A slicer lists its values whatever it has chosen itself.
       const saved = this.saved(p).filter(f => { const r = this.binding!.columnOf(f.field); return !(ref && r && pickKey(r) === pickKey(ref)); });
       const scoped = [
@@ -969,6 +992,7 @@ class View {
       const others = [...picks.keys()].filter(k => this.pickFrom.has(k) && this.pickFrom.get(k) !== v.id);
       if (AXIS[v.type] && others.length) {
         const rest: Picks = new Map([...picks].filter(([k]) => !others.includes(k)));
+        box.dataset.mixed = 'true';
         this.hl = ctx;
         const base = this.binding.context(filters, rest);
         const r = this.render(this.withParams(v, base.ctx), box, w, ht, base.ctx, after, redraw, p, { filters: scoped, picks: rest, missed: base.missed });
@@ -1328,6 +1352,28 @@ class View {
         // A card may show a column: its one value.
         const single = v.type === 'card' ? Object.values(v.roles).flat().map(x => b.columnOf(x.field)).find(x => x) : undefined;
         if (single && !d.measures.length) { const t = b.query([single], [], ctx, { max: 2 }); box.append(h('div', { class: 'pv-card' }, h('div', { class: 'pv-value' }, t.rows.length === 1 ? show(t.rows[0][0], b.col(single)?.format) : t.rows.length ? show(t.rows[0][0]) : ''))); return done(d); }
+        if (!d.groups.length && d.rows.length === 1 && !d.missed && !applied.missed &&
+            d.measures.length && d.measures.every((m,i) => !m.error && typeof d.rows[0][i] === 'number')) {
+          cardQueries.set(box, async (ref, value) => {
+            const key = pickKey(ref);
+            if (applied.picks.has(key) || value == null) return;
+            const picks = new Map(applied.picks);
+            picks.set(key, [value]);
+            return this.away(() => {
+              const filtered = b.context(applied.filters.map(f => f.filter), picks);
+              if (filtered.missed) return;
+              const result = b.data(v, by, roles, filtered.ctx, filtered.after, {max: 2});
+              if (result.missed || result.truncated || result.groups.length || result.rows.length !== 1 ||
+                  result.measures.length !== d.measures.length ||
+                  result.measures.some((m,i) => m.error || m.label !== d.measures[i].label || typeof result.rows[0][i] !== 'number')) return;
+              return result.measures.map((_,i) => {
+                const x = result.rows[0][i] as number, format = this.fmtOf(result,i,result.rows[0]);
+                return !format?.includes('%') && Math.abs(x) >= 1e4 ? short(x,format) : show(x,format);
+              });
+            });
+          });
+          box.dataset.cardMeasures = String(d.measures.length);
+        }
         const wrap = h('div', { class: 'pv-cards' });
         const labels = visualStyle(v, 'labels'), category = visualStyle(v, 'categoryLabels');
         const showCategory = lit(category.show) !== false;
@@ -1416,6 +1462,8 @@ class View {
         const look = this.looker(d.rows, d.extra).at, ruled = pr.rule || pr.byValue.size ? d.rows.map((r, i) => colorOf(pr.byValue.get(String(r[0])) ?? pr.rule, look(r), this.colors()) ?? col[i % col.length]) : undefined;
         const c: ChartData = { labels: d.rows.map(r => show(r[0], d.groups[0].format) || '(blank)'), series: [{ name: d.measures[0]?.label ?? '', values: d.rows.map(r => toNum(r[k])), color: col[0], format: d.measures[0]?.format }], w, h: ht, colors: ruled ?? col };
         const o = this.picker(d, redraw, v);
+        box.dataset.dimension = this.dimension(d.groups[0].ref);
+        if (k === 1) chartChoices.set(box,{ref:d.groups[0].ref, values:d.rows.map(r=>r[0])});
         box.append(v.type === 'treemap' ? treemap(c, o) : v.type === 'funnel' ? axisChart(c, { ...o, horizontal: true }) : pieChart(c, { ...o, donut: v.type === 'donutChart' }));
         return done(d);
       }
@@ -1654,6 +1702,10 @@ class View {
       o.onPick = i => { if (i >= cats.length) return; if (now?.length === 1 && compare(now[0], cats[i]) === 0) { this.picks.delete(key); this.pickFrom.delete(key); } else { this.picks.set(key, [cats[i]]); this.pickFrom.set(key, v.id); } redraw(); };
     }
     const chart = axisChart(c, o);
+    if (hasCat && !grouped && d.groups[0]) {
+      box.dataset.dimension = this.dimension(d.groups[0].ref);
+      chartChoices.set(box,{ref:d.groups[0].ref, values:cats});
+    }
     if (this.drillOn && hasCat) { const go = this.drillOn; chart.addEventListener('dblclick', e => { const g = (e.target as Element).closest('g.pv-click') as SVGGElement | null; const i = g ? Number(g.dataset.i) : NaN; if (Number.isFinite(i)) go(cats[i]); }); }
     box.append(chart);
     return { missed: d.missed, cut: d.truncated };
@@ -1931,7 +1983,7 @@ class View {
     heads.sort((x, y) => order.indexOf(x.label) - order.indexOf(y.label));
     if (!d.rows.length) return h('p', { class: 'pv-small' }, this.s.noRows);
     return h('div', { class: 'pv-scroll', tabindex: 0 }, h('table', { class: 'pv-table' },
-      h('thead', {}, h('tr', {}, ...heads.map(x => h('th', { scope: 'col', title: x.error ? fill(this.s.formulaFailed, { why: x.error }) : undefined }, x.label + (x.error ? ' !' : ''))))),
+      h('thead', {}, h('tr', {}, ...heads.map(x => h('th', { scope: 'col', 'data-dimension': d.groups[x.i] ? this.dimension(d.groups[x.i].ref) : undefined, title: x.error ? fill(this.s.formulaFailed, { why: x.error }) : undefined }, x.label + (x.error ? ' !' : ''))))),
       h('tbody', {}, ...d.rows.slice(0, 500).map(r => h('tr', {}, ...heads.map(x => { const td = this.cell(r[x.i], x.i >= d.groups.length ? this.fmtOf(d, x.i - d.groups.length, r) : x.f, x.cat); paint?.(td, refOf?.(x.label) ?? '', r, x.i); return td; }))))));
   }
 
@@ -1995,7 +2047,7 @@ class View {
         list.sort((x, y) => compareRows(x.v,y.v) * (sort?.desc ? -1 : 1));
       }
       for (const x of list.slice(0, 500)) {
-        const th = h('th', { scope: 'row' }), tr = h('tr');
+        const th = h('th', { scope: 'row' }), tr = h('tr', { 'data-depth': depth });
         for (let j=0;j<span;j++) tr.append(j === (stepped ? 0 : depth) ? th : h('th', {scope:'row'}));
         if (stepped) th.style.paddingLeft = (6 + depth * 16) + 'px';
         if (depth + 1 < rowFields.length) {

@@ -1,19 +1,19 @@
 {
   "name": "pbix-local",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Автономный интерактивный просмотрщик Power BI PBIX — Tikey121",
   "author": "Tikey121",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
-    "build:export": "vite build --config vite.export.config.ts && node scripts/copy-export.mjs",
+    "build:export": "vite build --config vite.export.config.ts && vite build --config vite.export.config.ts --mode go && node scripts/copy-export.mjs",
     "build": "npm run build:export && tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "dist:win": "npm run build && node scripts/build-win.mjs",
-    "test:e2e": "node scripts/verify.mjs && node scripts/verify-standalone.mjs",
+    "test:e2e": "node scripts/verify.mjs && node scripts/verify-standalone.mjs && node scripts/verify-go.mjs",
     "test:portable": "node scripts/verify-portable.mjs"
   },
   "devDependencies": {

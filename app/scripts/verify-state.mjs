@@ -68,6 +68,7 @@ export async function checkOpening(page) {
   const disabled = async () => {
     assert.ok(await page.locator('.export-button').isDisabled())
     assert.ok(await page.locator('.export-light').isDisabled())
+    assert.ok(await page.locator('.export-go').isDisabled())
   }
   await open(fake('empty.pbix', []))
   await alert.filter({ hasText: 'пуст' }).waitFor()

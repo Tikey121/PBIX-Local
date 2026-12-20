@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: './',
   publicDir: false,
   plugins: [react(), viteSingleFile()],
@@ -14,14 +14,14 @@ export default defineConfig({
     format: 'iife',
   },
   build: {
-    outDir: 'dist-export',
+    outDir: mode === 'go' ? 'dist-go' : 'dist-export',
     emptyOutDir: true,
     chunkSizeWarningLimit: 20_000,
     rollupOptions: {
-      input: path.resolve(__dirname, 'export.html'),
+      input: path.resolve(__dirname, mode === 'go' ? 'go.html' : 'export.html'),
       output: {
         inlineDynamicImports: true,
       },
     },
   },
-})
+}))

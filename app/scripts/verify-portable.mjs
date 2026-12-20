@@ -4,6 +4,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { verifyTables } from './verify.mjs'
 import { checkOpening, checkStoreState } from './verify-state.mjs'
+import { goPrivacy } from './verify-go.mjs'
 import { verifyPrivacy } from './verify-visible.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -67,6 +68,7 @@ try {
   await page.screenshot({ path: path.join(root, 'test-output', 'portable-welcome.png') })
   await checkOpening(page)
   await verifyPrivacy(page,'portable')
+  await goPrivacy(page,'portable')
   await page.getByRole('button', { name: 'EN', exact: true }).click()
   await page.getByRole('button', { name: 'Open file', exact: true }).waitFor()
   await page.locator('input[type=file][accept]').setInputFiles(path.join(samples, 'store-sales.pbix'))

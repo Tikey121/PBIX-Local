@@ -26,6 +26,7 @@ import './App.css'
 import './exports.css'
 import { EngineView, type OpenedFile } from './EngineView'
 import { LanguageSwitcher } from './LanguageSwitcher'
+import { GoExport } from './GoExport'
 import { exportInteractiveHtml } from './exportHtml'
 import { formatBytes, getInitialLanguage, getShellStrings, type Language, type ShellStrings } from './i18n'
 import { droppedFolder, ProjectError, selectedFolder } from './project'
@@ -200,6 +201,7 @@ function App() {
                 {exporting && light ? <LoaderCircle className="spin" size={17} /> : <PanelsTopLeft size={17} />}
                 <span>HTML Light</span>
               </button>
+              <GoExport key={opened.id} disabled={exporting || reading || ready !== opened || !hasReport} language={language} t={t} />
               <button className="button button-quiet close-button" type="button" onClick={closeFile} title={t.closeFile}>
                 <X size={18} /><span>{t.close}</span>
               </button>

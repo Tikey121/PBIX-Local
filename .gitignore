@@ -26,3 +26,7 @@ app/dist-export/
 app/src/assets/export-template.html
 app/*-interactive.html
 samples/
+
+app/dist-go/
+app/src/assets/go-template.html
+app/*-go.html

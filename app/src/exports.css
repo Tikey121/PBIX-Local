@@ -92,3 +92,26 @@
   .app-shell.is-open .export-light{font-size:12px}
   .app-shell.is-open .topbar-actions button{min-width:30px;padding-inline:4px}
 }
+
+.export-go {border-color:#63bca7;color:#a5e9d9;white-space:nowrap}
+.go-preview {width:min(890px,96vw);white-space:normal;text-align:left}
+.go-preview .screen-footer {flex-wrap:wrap}
+.go-preview .screen-list {grid-template-columns:minmax(0,1fr)}
+.go-views,.go-name {display:flex;align-items:center;gap:8px}
+.go-views {padding:10px 20px;overflow:auto;flex:none}
+.go-views button,.go-name button,.go-name input {border-radius:6px;padding:6px 12px;border:1px solid var(--line);white-space:nowrap}
+.go-name input {background:white;flex:1;min-width:0}
+.go-views button[aria-pressed=true] {background:#104341;color:white}
+@media(max-width:860px) {
+  .app-shell.is-open .export-go svg,.app-shell.is-open .export-light svg {display:none}
+}
+@media(max-width:510px) {
+  .app-shell.is-open .brand {display:none}
+  .app-shell.is-open .topbar-actions {width:100%;flex-wrap:wrap;justify-content:center}
+  .app-shell.is-open .export-go {font-size:12px}
+  .go-preview .screen-footer .button {padding:4px 7px;font-size:12px;min-height:32px}
+}
+
+.go-calc,.go-slice button{color:#15604f;font-weight:700;padding:6px 12px;font-size:13px}
+.go-slice{padding:6px 12px;border-top:1px solid #dbe6ea;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.go-slice button{margin-left:auto}
