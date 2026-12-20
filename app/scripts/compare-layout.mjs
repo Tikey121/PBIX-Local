@@ -24,6 +24,8 @@ async function shot(page, output) {
   await page.evaluate(async () => {
     await Promise.all([...document.querySelectorAll('.pv-canvas img')].map(img => img.decode().catch(() => {})))
   })
+  // Sandboxed extensions initialize asynchronously after the native visuals.
+  if (await canvas.locator('iframe.pv-frame').count()) await page.waitForTimeout(3000)
   const details = await canvas.evaluate(el => {
     const boxes = Array.from(el.querySelectorAll(':scope > [data-vid]'),
       v => [v.dataset.vid, v.offsetLeft, v.offsetTop, v.offsetWidth, v.offsetHeight])
@@ -35,6 +37,14 @@ async function shot(page, output) {
       /^[£$€¥+-]?\s*(?:NaN|Infinity)\s*%?$/i.test(node.textContent.trim()))
     return {width:rect.width,height:rect.height,boxes,warnings,text:el.innerText,invalid}
   })
+  details.extensions = []
+  for (const element of await canvas.locator('iframe.pv-frame').elementHandles()) {
+    const frame = await element.contentFrame()
+    if (frame) details.extensions.push(await frame.evaluate(()=>({
+      title:window.__guid, marks:document.querySelectorAll('svg,canvas,path').length,
+      characters:document.body.innerText.length
+    })))
+  }
   await canvas.screenshot({ path: output, animations: 'disabled', timeout: 30000 })
   return details
 }
@@ -138,7 +148,7 @@ export async function compareReports(filenames, desktop) {
           })
           const result = {i,title,count:a.boxes.length,match:JSON.stringify(a.boxes) === JSON.stringify(h.boxes),text:a.text === h.text,
             sourceBoxes:source.length,missing:delta.filter(d=>d==null).length,deltaPx:Math.round(Math.max(0,...delta)*100)/100,
-            types:source.map(v=>v.type),content:a.text, difference:a.text===h.text?undefined:h.text, warnings:a.warnings, invalidNumbers: a.invalid || h.invalid}
+            extensions:{app:a.extensions,light:h.extensions},types:source.map(v=>v.type),content:a.text, difference:a.text===h.text?undefined:h.text, warnings:a.warnings, invalidNumbers: a.invalid || h.invalid}
           if (process.env.PBIX_CHECK_BOOKS) {
             result.books = []
             const buttons = html.locator('.pv-canvas .pv-tabletools button')

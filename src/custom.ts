@@ -86,7 +86,7 @@ const HOST = String.raw`
   window.__host = new Proxy({
     createSelectionIdBuilder: builder,
     createSelectionManager: function () { return { hostServices: {}, select: function (ids, multi) { ids = [].concat(ids); selected = multi ? selected.concat(ids) : ids; parent.postMessage({ pv: 'select', keys: selected.map(function (x) { return x.key; }) }, '*'); return Promise.resolve(selected); }, clear: function () { selected = []; parent.postMessage({ pv: 'select', keys: [] }, '*'); return Promise.resolve(); }, getSelectionIds: function () { return selected; }, hasSelection: function () { return selected.length > 0; }, registerOnSelectCallback: noop, showContextMenu: function () { return Promise.resolve({}); }, toggleExpandCollapse: function () { return Promise.resolve({}); } }; },
-    colorPalette: (function () { var used = {}, n = 0, pal = window.__palette; return { getColor: function (k) { if (!(k in used)) used[k] = pal[n++ % pal.length]; return { value: used[k] }; }, reset: function () { used = {}; n = 0; return this; }, isHighContrast: false, foreground: { value: '#252423' }, background: { value: '#ffffff' }, foregroundLight: { value: '#666666' }, foregroundDark: { value: '#000000' }, foregroundNeutralSecondary: { value: '#605E5C' }, backgroundLight: { value: '#f3f2f1' }, hyperlink: { value: '#0078d4' }, selection: { value: '#0078d4' } }; })(),
+    colorPalette: (function () { var used = {}, n = 0, pal = window.__palette; return { colors: pal.map(function (value) { return { value: value }; }), getColor: function (k) { if (!(k in used)) used[k] = pal[n++ % pal.length]; return { value: used[k] }; }, reset: function () { used = {}; n = 0; return this; }, isHighContrast: false, foreground: { value: '#252423' }, background: { value: '#ffffff' }, foregroundLight: { value: '#666666' }, foregroundDark: { value: '#000000' }, foregroundNeutralSecondary: { value: '#605E5C' }, backgroundLight: { value: '#f3f2f1' }, hyperlink: { value: '#0078d4' }, selection: { value: '#0078d4' } }; })(),
     tooltipService: { enabled: function () { return false; }, show: noop, move: noop, hide: noop },
     eventService: { renderingStarted: noop, renderingFinished: noop, renderingFailed: function (o, r) { parent.postMessage({ pv: 'error', message: String(r || 'failed') }, '*'); } },
     persistProperties: noop, applyJsonFilter: noop, fetchMoreData: function () { return false; }, refreshHostData: noop, launchUrl: function (u) { parent.postMessage({ pv: 'link', url: String(u) }, '*'); }, displayWarningIcon: noop,
@@ -94,7 +94,7 @@ const HOST = String.raw`
     createLocalizationManager: function () { return { getDisplayName: function (k) { return k; } }; },
     storageService: { get: function () { return Promise.reject(); }, set: function () { return Promise.resolve(0); }, remove: noop },
     licenseManager: { getAvailableServicePlans: function () { return Promise.resolve({ plans: [], isLicenseUnsupportedEnv: false, isLicenseInfoAvailable: false }); }, notifyLicenseRequired: function () { return Promise.resolve(false); }, notifyFeatureBlocked: function () { return Promise.resolve(false); } },
-    downloadService: { exportVisualsContent: function () { return Promise.resolve(false); } }
+    downloadService: { exportStatus: function () { return Promise.resolve(2); }, exportVisualsContent: function () { return Promise.resolve(false); } }
   }, { get: function (t, k) { return k in t ? t[k] : stub(k); } });
   window.powerbi = window.powerbi || {};
   window.powerbi.visuals = window.powerbi.visuals || {};
