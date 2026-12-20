@@ -62,7 +62,10 @@ try {
   Invoke-ReleaseStep npm.cmd @('run','dist:win')
   $signature = (Get-AuthenticodeSignature -LiteralPath $exe).Status.ToString()
   if ($ProjectSigned) {
-    foreach ($binary in $exe,$inner) {
+    $binaries = @($exe,$inner)
+    $helper = Join-Path $out 'win-unpacked/resources/elevate.exe'
+    if (Test-Path -LiteralPath $helper -PathType Leaf) { $binaries += $helper }
+    foreach ($binary in $binaries) {
       $check = Test-ProjectExecutable -Python $Python -File $binary
       $projectChecks += $check
       Write-Output "Project signature and timestamp verified for $($check.file), Windows status $($check.windowsStatus)"
@@ -83,8 +86,10 @@ try {
   $manifest = Join-Path $out 'build.json'
   $artifacts = @($exe,$zip,$sums)
   if ($ProjectSigned) {
-    if ($verified -ne $projectChecks[0].sha256 -or (Get-FileHash -LiteralPath $inner).Hash -ne $projectChecks[1].sha256) {
-      throw 'An executable changed after signature verification.'
+    for ($i = 0; $i -lt $binaries.Count; $i++) {
+      if ((Get-FileHash -LiteralPath $binaries[$i]).Hash -ne $projectChecks[$i].sha256) {
+        throw "Executable changed after signature verification: $($binaries[$i])"
+      }
     }
     New-ProjectChecksumSignature -ManifestPath $sums -Certificate $certificate
     foreach ($artifact in $exe,$zip) {

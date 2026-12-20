@@ -56,7 +56,7 @@ try {
 
   await page.getByRole('button', { name: 'Открыть файл', exact: true }).waitFor({ timeout: 60_000 })
   if (process.env.PBIX_OFFLINE_ONLY === '1') {
-    await page.getByText('Внешние подключения отключены', {exact:true}).waitFor()
+    await page.locator('header.topbar').getByText('Внешние подключения отключены', {exact:true}).waitFor()
     if (!page.url().includes('offline=1')) throw new Error('Offline mode is inactive')
   }
   const strict = process.env.PBIX_OFFLINE_ONLY === '1'
