@@ -79,6 +79,7 @@ export async function screenFile(page, dest, select) {
   const xml = Object.values(contents).map(x=>strFromU8(x)).join('')
   assert.doesNotMatch(xml,/HIDE_|\.372619|33331|<f[ >]|<hyperlink|<external|state="(hidden|veryHidden)"|\.pbix|\.pbit|\.pbip|<definedNames/i)
   assert.ok(Object.keys(contents).every(k=>/^((\[Content_Types\]\.xml)|_rels\/\.rels|xl\/(workbook\.xml|styles\.xml|_rels\/workbook\.xml\.rels|worksheets\/sheet\d+\.xml))$/.test(k)))
+  const ru = (await page.locator('html').getAttribute('lang'))?.startsWith('ru')
   const book = new ExcelJS.Workbook()
   await book.xlsx.load(bytes)
   assert.equal(book.worksheets.length,selected.length)
@@ -92,7 +93,9 @@ export async function screenFile(page, dest, select) {
     data.rows.forEach((row,i)=>row.forEach((text,j)=>{
       const value=sheet.getCell(i+1+offset,j+1).value
       if(typeof value==='number') {
-        assert.equal(value,Number(text.replace(/[$£€¥,%]/g,'')+(text.endsWith('%')?'e-2':'')))
+        const numeric = text.replace(/[$£€¥₹%]/g,'')
+        const normalized = ru ? numeric.replace(/\s/g,'').replace(',','.') : numeric.replace(/,/g,'')
+        assert.equal(value,Number(normalized+(text.endsWith('%')?'e-2':'')))
       } else assert.equal(value??'',text)
     }))
   })
@@ -134,12 +137,19 @@ async function visualFile(page, selector, file) {
   await button.focus()
   await button.hover()
   const bounds=await button.evaluate(el=>{
-    const scroll=el.parentElement.nextElementSibling
+    const scroll=el.closest('.pv-inner').querySelector('.pv-scroll')
     const check=()=>{
       const rect=el.getBoundingClientRect()
       const heading=scroll.querySelector('thead th').getBoundingClientRect()
-      return rect.bottom<=scroll.getBoundingClientRect().top+0.5 &&
-        rect.bottom<=heading.top+0.5 && el.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2))
+      const viewport=scroll.getBoundingClientRect()
+      const cell=el.closest('th')
+      const besideText=cell && [...cell.childNodes].filter(n=>n.nodeType===3).every(n=>{
+        const range=document.createRange()
+        range.selectNodeContents(n)
+        return range.getBoundingClientRect().right<=rect.left
+      })
+      const separate=(rect.bottom<=viewport.top+0.5 && rect.bottom<=heading.top+0.5) || rect.left>=viewport.right-0.5 || besideText
+      return separate && el.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2))
     }
     const top=scroll.scrollTop
     const ok=check()
@@ -204,10 +214,10 @@ export async function verifyLight(page, create) {
     assert.ok(await page.locator('.pv-tabs').isVisible())
     if(sample==='store-sales') {
       await page.locator('svg title').filter({hasText:/^Fashions Direct/}).first().locator('xpath=..').click()
-      await page.getByText('$15.7M',{exact:true}).waitFor()
+      await page.locator('.pv-card').filter({hasText:'This Year Sales'}).getByText('$16 млн',{exact:true}).waitFor()
     }
     if(sample==='supply-chain'){
-      await page.locator('.pv-click:visible').first().click({force:true})
+      await page.locator('g.pv-click:visible').filter({hasText:/^France\b/}).locator('circle').click()
       await page.locator('.pv-table tbody tr').first().filter({hasText:'France'}).waitFor()
     }
     const dest=path.join(out,sample+'-light.html')
@@ -233,16 +243,17 @@ export async function verifyLight(page, create) {
         assert.equal(await test.locator('[role=tab],.pv-tabs').count(),0)
       }
       if(sample==='store-sales') {
-        await test.getByText('$15.7M',{exact:true}).waitFor()
+        await test.locator('.pv-card').filter({hasText:'This Year Sales'}).getByText('$16 млн',{exact:true}).waitFor()
         const report=await screenFile(test,path.join(out,sample+'-only.xlsx'),async blocks=>{
           const count=await blocks.count()
           assert.ok(count>1)
-          for(let i=0;i<count;i++) if(!(await blocks.nth(i).innerText()).includes('$15.7M')) await blocks.nth(i).locator('input').uncheck()
+          for(let i=0;i<count;i++) if(!await blocks.nth(i).locator('td').filter({hasText:/^This Year Sales$/}).count()) await blocks.nth(i).locator('input').uncheck()
         })
-        assert.match(report.xml,/\$15\.7M/)
-        assert.doesNotMatch(report.xml,/15658108|15,658,108|22\.1M|Lindseys/)
+        assert.match(report.xml,/\$16 млн/)
+        assert.match(report.xml,/This Year Sales/)
+        assert.doesNotMatch(report.xml,/15[ ,\u00a0]?658[ ,\u00a0]?108|22 млн|Lindseys/)
         await test.locator('.pv-reset button').first().click()
-        await test.getByText('$22.1M',{exact:true}).waitFor()
+        await test.getByText('$22 млн',{exact:true}).waitFor()
         await test.locator('.pv-page:visible').nth(1).click()
         await ready(test)
       } else if(sample==='supply-chain'){
@@ -250,10 +261,14 @@ export async function verifyLight(page, create) {
         assert.match(report.xml,/France/)
         assert.doesNotMatch(report.xml,/Risk\[Location\]|SouthAfrica|USA|Greater China/)
       } else {
+        const branches=test.locator('.pv-matrix .pv-exp[aria-expanded=true]')
+        assert.equal(await branches.count(),4)
+        assert.equal(await test.getByText('Warehouse',{exact:true}).count(),4)
+        for(let i=0;i<4;i++) await branches.first().click()
         const collapsed=await screenFile(test,path.join(out,sample+'-collapsed.xlsx'))
         assert.doesNotMatch(collapsed.xml,/Warehouse/)
         await test.locator('.pv-exp').first().click()
-        await test.getByText('Warehouse',{exact:true}).waitFor()
+        await test.getByText('Warehouse',{exact:true}).first().waitFor()
         const matrix=await visualFile(test,'.pv-matrix-export',path.join(out,sample+'-expanded-full.xlsx'))
         assert.match(matrix.xml,/Warehouse/)
         const expanded=await screenFile(test,path.join(out,sample+'-expanded.xlsx'))

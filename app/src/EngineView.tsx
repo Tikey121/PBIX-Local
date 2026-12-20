@@ -10,6 +10,7 @@ import { ScreenExcel } from './ScreenExcel'
 export type OpenedFile = {
   id?: number
   bytes: Uint8Array
+  embeddedImages?: ReadonlyMap<string,string>
   name: string
   size: number
 }
@@ -28,10 +29,11 @@ type EngineViewProps = {
   onHasReport?: (has: boolean) => void
   reportOnly?: boolean
   stateRef?: React.RefObject<(() => string) | null>
+  pictureRef?: React.RefObject<(() => string[]) | null>
   initialState?: string
 }
 
-export function EngineView({ opened, language, workerFactory, onReady, onHasReport, reportOnly = false, stateRef, initialState }: EngineViewProps) {
+export function EngineView({ opened, language, workerFactory, onReady, onHasReport, reportOnly = false, stateRef, pictureRef, initialState }: EngineViewProps) {
   const [reportActive, setReportActive] = useState(false)
   const [onlinePrompt, setOnlinePrompt] = useState<OnlinePrompt | null>(null)
   const [mode, setCalendar] = useState<PbixFile['calendar']>()
@@ -47,6 +49,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
     const container = viewerRef.current
     const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
       initialState: currentState,
+      embeddedImages: opened.embeddedImages,
       enableGo: allHtmlExports && !!onReady,
       onCalendar: setCalendar,
       reportOnly,
@@ -65,19 +68,21 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
     })
     handleRef.current = handle
     if (stateRef) stateRef.current = handle.reportState
+    if (pictureRef) pictureRef.current = handle.pictureLinks
     return () => {
       if (stateRef) stateRef.current = null
+      if (pictureRef) pictureRef.current = null
       promptResolver.current?.(false)
       promptResolver.current = null
       handle.destroy()
       handleRef.current = null
       container.replaceChildren()
     }
-  }, [opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, currentState])
+  }, [opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, pictureRef, currentState])
 
   useEffect(() => {
     handleRef.current?.setLanguage(language, language === 'ru' ? RU : undefined)
-  }, [language, opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, currentState])
+  }, [language, opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, pictureRef, currentState])
 
   const switchCalendar = () => {
     if (!handleRef.current) return

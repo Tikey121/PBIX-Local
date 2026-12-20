@@ -1,6 +1,6 @@
 // From report fields and filters to engine queries.
 import { visualCalcs } from './calcs.js';
-import { Ctx, DateTime, DaxError, Engine, compare, type Value } from 'daxlang';
+import { Ctx, DateTime, DaxError, Engine, compare, type Node, type QueryMeasure, type QueryResult, type Value } from 'daxlang';
 import { fieldOf, literal, type FieldExpr, type Filter, type Json, type Visual } from './report.js';
 import type { PbixColumn, PbixModel } from './model.js';
 import type { Remote } from './remote.js';
@@ -17,11 +17,49 @@ const VISUAL_MS = 5000;
 export type Picks = Map<string, Value[]>;
 export const pickKey = (c: ColumnRef) => `${c.table}\u0001${c.column}`;
 
+interface DataOptions {
+  levels?: number;
+  max?: number;
+  /** Keep only the ordered head in the worker response for a report table. */
+  tablePreview?: number;
+  extra?: { key: string; expression: string }[];
+}
+
 export interface Data {
   groups: { label: string; ref: ColumnRef; format?: string; category?: string }[];
   measures: { label: string; role: string; format?: string; error?: string; category?: string }[];
   rows: Value[][];
+  /** Bounds before a table is shortened for display, including rule inputs. */
+  ranges?: Record<number,{min:number;max:number}>;
   truncated: boolean;
+}
+
+const timeFilter = /^(?:(?:PREVIOUS|NEXT)(?:DAY|MONTH|QUARTER|YEAR)|(?:STARTOF|ENDOF)(?:MONTH|QUARTER|YEAR)|DATES[MQY]TD|DATEADD|PARALLELPERIOD|DATESBETWEEN|DATESINPERIOD|SAMEPERIODLASTYEAR)$/;
+
+/** When a time filter replaces a date column it must replace the linked
+ * automatic date hierarchy too. Otherwise, for example, May's dates
+ * intersect the report's June filter and PREVIOUSMONTH returns BLANK.
+ * Add a modifier at CALCULATE time, after the original dates are evaluated.
+ * The engine then reapplies any other explicit filters as usual. */
+function useAutoDateHierarchy(engine: Engine) {
+  const modifiers = new Map<ReturnType<Engine['store']['col']>, Node>();
+  for (const rel of engine.store.rels) {
+    if (!rel.def.active || rel.many2many || !(rel.to.def as PbixModel['tables'][number]).auto ||
+        rel.fromCol.def.type !== 'dateTime' || !/^LocalDateTable_/i.test(rel.to.name)) continue;
+    modifiers.set(rel.fromCol, { k:'call', fn:'REMOVEFILTERS', args:rel.to.cols.map(col=>({k:'col',table:rel.to.name,name:col.name})) });
+  }
+  if (!modifiers.size) return;
+  const calculate = engine.calculate.bind(engine);
+  engine.calculate = (args,env) => {
+    let extra: Node[] | undefined;
+    for (const arg of args) {
+      // Do not unwrap KEEPFILTERS. Its intersection is intentional.
+      if (arg?.k !== 'call' || !timeFilter.test(arg.fn) || arg.args[0]?.k !== 'col') continue;
+      const modifier = modifiers.get(engine.colOf(arg.args[0],env));
+      if (modifier) (extra ??= []).push(modifier);
+    }
+    return calculate(extra ? [...args,...extra] : args,env);
+  };
 }
 
 /** A missing foreign key creates a virtual blank row on the lookup side.
@@ -30,10 +68,22 @@ export interface Data {
  * compatibility shim local to each daxlang store, including role-specific ones.
  * The check stays lazy: large columns can be owned exclusively by the worker. */
 function shareUnknownMembers(engine: Engine): Engine {
+  useAutoDateHierarchy(engine);
   // Running-total quick measures use a lexicographic cursor in FILTER.
   // Keep the original expressions intact for the formula inspector.
   const evaluate = engine.eval.bind(engine);
   engine.eval = (n, env) => {
+    // A temporary column created by SUMMARIZECOLUMNS or ADDCOLUMNS
+    // takes precedence over an unqualified global measure in this iterator.
+    if (n.k==='col' && n.table===undefined && n.level===undefined && env.frames.length &&
+        engine.store.measures.has(n.name.toLowerCase())) {
+      for (let j=env.frames.length-1;j>=0;j--) {
+        const {tv,r}=env.frames[j], i=engine.find(tv,n);
+        if (i<0) continue;
+        if (!tv.cols[i].col) return tv.get(r,i);
+        break;
+      }
+    }
     if (n.k !== 'call' || (n.fn !== 'ISONORAFTER' && n.fn !== 'ISAFTER')) return evaluate(n, env);
     const args = n.args;
     if (!args.length || args.length % 3 === 1) return evaluate(n, env);
@@ -161,7 +211,22 @@ export class Binding {
     return this.expressionOf(f);
   }
   formatOf(f: FieldExpr): string | undefined {
-    if (f.kind === 'measure') return this.model.measures.find(m => m.name === f.name)?.format;
+    if (f.kind==='measure') {
+      const measure=this.model.measures.find(m=>m.name===f.name);
+      if (!measure || measure.format) return measure?.format;
+      // Simple averages inherit a fractional source format; an integer
+      // column alone must not force all its means to whole numbers.
+      if (/^\s*AVERAGE\s*\(/i.test(measure.expression)) {
+        try {
+          const n=this.engine.node(measure.expression), arg=n.k==='call'&&n.fn==='AVERAGE'?n.args[0]:null;
+          if (arg?.k==='col' && arg.table) {
+            const fmt=this.col({table:arg.table,column:arg.name})?.format;
+            if (fmt && /\.[0#]/.test(fmt)) return fmt;
+          }
+        } catch { /* Errors are reported by the query that evaluates this measure. */ }
+      }
+      return undefined;
+    }
     if (f.kind === 'agg' && (f.fn === 2 || f.fn === 5)) return '#,0';
     const c = f.kind === 'agg' ? this.col({ table: f.table, column: f.name }) : undefined;
     return c?.format;
@@ -313,12 +378,100 @@ export class Binding {
     throw new DaxError('unknown value');
   }
 
+  /** The preview and full XLSX use the same lexicographic order. DAX
+   * comparison handles BLANK, and sorter() honors a model's SortByColumn. */
+  sortTable(v: Visual, data: Pick<Data, 'groups'|'measures'|'rows'>) {
+    const { groups, measures, rows } = data;
+    const criteria: ((x: Value[], y: Value[])=>number)[] = [];
+    const fields = Object.values(v.roles).flat();
+    const byGroup = (i:number, sign=1) => {
+      const cmp = this.sorter(groups[i].ref);
+      criteria.push((x,y)=>sign*cmp(x[i],y[i]));
+    };
+    for (const order of v.sort) {
+      const ref = this.columnOf(order.field), sign = order.desc ? -1 : 1;
+      const index = ref ? groups.findIndex(g=>g.ref.table===ref.table && g.ref.column===ref.column) : -1;
+      if (index >= 0) { byGroup(index,sign); continue; }
+      const field = fields.find(p=>JSON.stringify(p.field)===JSON.stringify(order.field));
+      const mi = field ? measures.findIndex(m=>m.label===field.label) : -1;
+      if (mi >= 0) {
+        const i = groups.length + mi;
+        criteria.push((x,y)=>sign*compare(x[i],y[i]));
+      }
+    }
+    // A tied measure (or tied primary group) is ordered by its displayed
+    // grouping fields. Never depend on the model's physical row order.
+    groups.forEach((_,i)=>byGroup(i));
+    rows.sort((x,y)=>{
+      for (const cmp of criteria) { const result=cmp(x,y); if (result) return result; }
+      return 0;
+    });
+  }
+
   /** Data of a visual: the columns in `by`, then every measure in `roles`. */
-  data(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: { levels?: number; max?: number; extra?: { key: string; expression: string }[] } = {}): Data & { missed: number; extra: Record<string, number> } {
+  data(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: DataOptions = {}): Data & { missed: number; extra: Record<string, number> } {
     if (this.remote) return this.off('data', [v, by, roles, ctx, after, opts], () => this.compute(v, by, roles, ctx, after, opts));
     return this.compute(v, by, roles, ctx, after, opts);
   }
-  private compute(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: { levels?: number; max?: number; extra?: { key: string; expression: string }[] } = {}): Data & { missed: number; extra: Record<string, number> } {
+  /** Group enumeration can discard dates a measure brings back with ALL
+   * or time intelligence. Use shifted contexts only for discovering missing
+   * tuples. Each point is evaluated in the unmodified outer context, including
+   * its series and every filter on the report. */
+  private extendDateAxis(groups:Data['groups'], measures:QueryMeasure[], count:number, ctx:Ctx,
+      res:QueryResult, max:number) {
+    if (!ctx.cols.size || !count || res.truncated || !groups.some(g=>this.col(g.ref)?.type==='dateTime')) return;
+    const engine=this.engine, deadline=performance.now()+this.ms;
+    const dimensions=groups.map(g=>g.ref), used=new Set<string>();
+    const key=(r:Value[])=>JSON.stringify(r.slice(0,groups.length));
+    const visited=new Set(res.rows.map(key));
+    const cols=dimensions.map(g=>engine.store.col(g.table,g.column));
+    for (const m of measures.slice(0,count)) {
+      let expr:Node;
+      try {
+        const measure=engine.measureOf(engine.node(m.expression));
+        if(!measure)continue;
+        expr=engine.node(measure.expression);
+      } catch {continue;}
+      if (expr.k!=='call'||expr.fn!=='CALCULATE')continue;
+      const mods=expr.args.slice(1).filter(f=>{
+        if(f?.k!=='call')return false;
+        if(timeFilter.test(f.fn))return f.args[0]?.k==='col';
+        return (f.fn==='ALL'||f.fn==='REMOVEFILTERS') && f.args.some(c=>c?.k==='col' && !!c.level);
+      });
+      if(!mods.length)continue;
+      const signature=JSON.stringify(mods);
+      if(used.has(signature))continue;
+      used.add(signature);
+      let candidates:QueryResult;
+      try {
+        const context=engine.calculate(mods,{ctx,frames:[],vars:null,depth:0});
+        candidates=engine.query(dimensions,[],context,{ms:Math.max(1,deadline-performance.now()),max});
+      } catch { continue; }
+      if(candidates.truncated)res.truncated=true;
+      for(const tuple of candidates.rows) {
+        const id=key(tuple);
+        if(visited.has(id))continue;
+        if(res.rows.length>=max || performance.now()>deadline){res.truncated=true;return;}
+        visited.add(id);
+        const at=engine.context(dimensions.map((g,i)=>({...g,values:[tuple[i]]})),ctx);
+        at.selected=ctx;
+        at.scope=new Set(cols);
+        const env={ctx:at,frames:[],vars:null,depth:0};
+        const values=measures.map((q,i)=>{
+          if(res.errors[i])return null;
+          try {
+            return q.formatOf?engine.formatOf(q.formatOf,env):engine.val(engine.node(q.expression),env);
+          } catch (e) {
+            if (!(e instanceof DaxError) && !(e instanceof RangeError)) throw e;
+            res.errors[i]=e.message;
+            return null;
+          }
+        });
+        if(values.slice(0,count).some(x=>x!==null))res.rows.push([...tuple,...values]);
+      }
+    }
+  }
+  private compute(v: Visual, by: string[], roles: string[], ctx: Ctx, after: Filter[], opts: DataOptions = {}): Data & { missed: number; extra: Record<string, number> } {
     const groups: Data['groups'] = [], measures: Data['measures'] = [], exprs: { name: string; expression: string }[] = [];
     for (const r of by) {
       let list = (v.roles[r] ?? []).filter(p => this.columnOf(p.field));
@@ -340,10 +493,9 @@ export class Binding {
     // Measures whose format is worked out row by row also bring their format along.
     const more: { key: string; expression: string; formatOf?: string }[] = [...(opts.extra ?? [])];
     measures.forEach((m, i) => { const name = this.dynamicFormat(exprs[i]!.expression); if (name) more.push({ key: `fmt:${i}`, expression: exprs[i]!.expression, formatOf: name }); });
-    // A matrix requests each sibling set under its parent's context.
-    // Query the parent measure there, and average child measures in each
-    // row's context. No summing of displayed ratios or rounded values.
-    const helpers: { name:string; index?:number; value?:Value }[] = [];
+    // Window functions span a whole matrix level. COLLAPSE must still
+    // evaluate each parent independently, including non-additive ratios.
+    const helpers: { name:string; index?:number; read:(r:Value[])=>Value }[] = [];
     if (v.type === 'pivotTable' && !v.roles.Columns?.length) {
       const next = v.roles.NextRow?.[0]?.field, child = next && this.columnOf(next);
       for (const calc of calcs) {
@@ -355,18 +507,31 @@ export class Binding {
         if (i < 0) continue;
         const expression = exprs[i].expression, name = '__pvAxis'+helpers.length;
         if (expand && child) {
-          helpers.push({name,index:more.length});
+          const index = more.length, at = groups.length + measures.length + extra.length + index;
+          helpers.push({name,index,read:r=>r[at] ?? null});
           more.push({key:name,expression:`AVERAGEX(VALUES(${q(child.table)}${b(child.column)}), ${expression})`});
-        } else helpers.push({name,value:collapse && groups.length ? this.engine.scalar(expression, ctx, this.ms) : null});
+        } else if (collapse && groups.length) {
+          const parent = groups.slice(0,-1).map(g=>g.ref);
+          const query = this.engine.query(parent,[{name,expression}],ctx,{ms:this.ms});
+          if (query.errors[0]) throw new DaxError(query.errors[0]);
+          const id = (r:Value[]) => JSON.stringify(r.slice(0,parent.length).map(keyText));
+          const totals = new Map(query.rows.map(r=>[id(r),r[parent.length]]));
+          helpers.push({name,read:r=>totals.get(id(r)) ?? null});
+        } else helpers.push({name,read:r=>r[groups.length+i] ?? null});
         calc.expression = calc.expression.replace(match[0], b(name));
       }
     }
-    const res = this.engine.query(groups.map(g => g.ref), [...exprs, ...extra.map(x => ({ name: 'f', expression: x.expression! })), ...more.map(x => ({ name: x.key, expression: x.expression, formatOf: x.formatOf, aside: true }))], ctx, { max: opts.max, ms: this.ms, keepEmpty: more.length > 0 && !exprs.length });
+    const queryMeasures = [...exprs, ...extra.map(x=>({ name:'f',expression:x.expression! })),
+      ...more.map(x=>({ name:x.key, expression:x.expression, formatOf:x.formatOf, aside:true }))];
+    const res = this.engine.query(groups.map(g=>g.ref),queryMeasures,ctx,
+      { max:opts.max,ms:this.ms,keepEmpty:more.length>0 && !exprs.length });
+    if(by.includes('Category') && !extra.length) this.extendDateAxis(groups,queryMeasures,exprs.length,ctx,res,opts.max??5000);
     measures.forEach((m, i) => { m.error = res.errors[i]; });
     let rows = res.rows;
     if (calcs.length) {
       const nm = measures.length, width = groups.length + nm;
-      const inputs = helpers.length ? rows.map(row => [...row.slice(0,width), ...helpers.map(h => h.index == null ? h.value ?? null : row[width + extra.length + h.index])]) : rows;
+      if (v.type === 'pivotTable' && !v.roles.Columns?.length) this.sortTable(v,{groups,measures,rows});
+      const inputs = helpers.length ? rows.map(row => [...row.slice(0,width), ...helpers.map(h=>h.read(row))]) : rows;
       const done = visualCalcs(groups.map(g => g.label), [...measures, ...helpers.map(h=>({label:h.name}))].map(m => m.label), inputs, calcs, aliases);
       for (const h of helpers) if (h.index != null && res.errors[nm+extra.length+h.index]) throw new DaxError(res.errors[nm+extra.length+h.index]!);
       rows = rows.map((r, i) => [...r.slice(0, groups.length + nm), ...done.values[i]!, ...r.slice(groups.length + nm)]);
@@ -381,11 +546,32 @@ export class Binding {
         rows = rows.filter(r => tests.every(t => t(r[w + i])));
       } catch { missed++; }
     });
+    // A physical slice followed by sorting returns the wrong top rows.
+    // Keep the full groups local to the worker until sorting is complete.
+    let ranges: Data['ranges'];
+    if (opts.tablePreview) {
+      if (rows.length > opts.tablePreview) {
+        ranges = {};
+        for (let i=0;i<w+more.length;i++) {
+          const index = i<w ? i : i+extra.length;
+          let min=Infinity, max=-Infinity;
+          for (const row of rows) {
+            const raw=row[index], n=raw instanceof DateTime ? raw.v : raw;
+            if (typeof n !== 'number' || !Number.isFinite(n)) continue;
+            min=Math.min(min,n);
+            max=Math.max(max,n);
+          }
+          if (min<=max) ranges[i]={min,max};
+        }
+      }
+      this.sortTable(v,{groups,measures,rows});
+      if (rows.length > opts.tablePreview) { rows = rows.slice(0,opts.tablePreview); res.truncated = true; }
+    }
     // Values for formatting rules stay at the end of each row, so sorting keeps them in step; an error leaves them blank.
     const at: Record<string, number> = {};
     more.forEach((x, i) => { at[x.key] = w + i; });
     const bad = more.map((_, i) => !!res.errors[measures.length + extra.length + i]);
-    return { groups, measures, rows: rows.map(r => more.length ? [...r.slice(0, w), ...more.map((_, i) => bad[i] ? null : r[w + extra.length + i])] : r.slice(0, w)), truncated: res.truncated, missed, extra: at };
+    return { groups, measures, ...(ranges ? {ranges} : {}), rows: rows.map(r => more.length ? [...r.slice(0, w), ...more.map((_, i) => bad[i] ? null : r[w + extra.length + i])] : r.slice(0, w)), truncated: res.truncated, missed, extra: at };
   }
 }
 

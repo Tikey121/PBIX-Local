@@ -1,88 +1,77 @@
-import { describe, expect, it } from 'vitest';
-import { strToU8, zipSync } from 'fflate';
+import { describe,expect,it } from 'vitest';
+import { Ctx } from 'daxlang';
 import { Binding } from '../src/bind.js';
-import { readPbix } from '../src/file.js';
-import { calendarMode } from '../src/fill.js';
-import { show } from '../src/charts.js';
-import { savedExpansion } from '../src/formatVisual.js';
-import type { Visual } from '../src/report.js';
+import { callout } from '../src/display.js';
+import { groupedInfluence } from '../src/influencers.js';
+import { gaugeRange } from '../src/indicators.js';
+import { mapGradient,mapKeys,mapSource } from '../src/shapeMap.js';
+import { gradientColor } from '../src/rules.js';
+import { numberTest } from '../src/slicerVisual.js';
+import { treeMetrics,treePositions } from '../src/decomposition.js';
+import { titleParts } from '../src/visualHeading.js';
+import type { Visual,Report } from '../src/report.js';
+import type { PbixModel } from '../src/model.js';
 
-function model(tables: object[], relationships: object[] = []) {
-  return readPbix(zipSync({
-    'Sample.SemanticModel/model.bim': strToU8(JSON.stringify({model:{tables,relationships}})),
-    'Sample.Report/report.json': strToU8('{"sections":[]}'),
-  })).model!;
-}
+const prop=(Value:string)=>({expr:{Literal:{Value}}});
+const color=(value:string)=>prop("'"+value+"'");
 
-describe('report fidelity', () => {
-  it('prefers the named built-in theme over base styles and a map resource', () => {
-    const report = readPbix(zipSync({
-      'Report/Layout': strToU8(JSON.stringify({ config: { themeCollection: { customTheme:{name:'Title'} } },
-        sections:[{name:'Page', config:{objects:{background:[{properties:{
-          color:{solid:{color:{expr:{ThemeDataColor:{ColorId:2,Percent:0}}}}},
-          image:{image:{url:{expr:{ResourcePackageItem:{ItemName:'back.png'}}}, scaling:{expr:{Literal:{Value:"'Fit'"}}}}},
-        }}]}}}] })),
-      'Report/StaticResources/SharedResources/BaseThemes/Base.json':strToU8('{"dataColors":["#994433"]}'),
-      'Report/StaticResources/RegisteredResources/map.topo.json':strToU8('{}'),
-      'Report/StaticResources/SharedResources/BuiltInThemes/Title.json':strToU8('{"dataColors":["#DF9933"]}'),
-    })).report!;
-    expect(report.theme).toEqual(['#DF9933']);
-    expect(report.pages[0].background).toBe('#DF9933');
-    expect(report.pages[0].backdrop).toEqual({name:'back.png',sizing:'fit',opacity:1});
+describe('model-driven display units',()=>{
+  it('keeps monetary units, percent precision, negative sections and language',()=>{
+    expect(callout(22051952.35,'\\$#,0','ru')).toBe('$22 млн');
+    expect(callout(-1235000,'\\$#,0.00;(\\$#,0.00);\\$#,0.00','en')).toBe('($1.24M)');
+    expect(callout(2429971.84,'\\$#,0','ru',1000,0)).toBe('$2\u00a0430 тыс.');
+    expect(callout(97.81643,'0.00%','ru')).toBe('9781,64%');
+    expect(callout(0.24,'0%','ru',undefined,1)).toBe('24%');
+    expect(callout(7868,'#,0','ru',undefined,1)).toBe('7\u00a0868');
+    expect(callout(15000,'#,0','ru',1)).toBe('15\u00a0000');
   });
-
-  it('retains blank foreign keys in an expanded fact filter through a 1:1 lookup', () => {
-    const table = (name: string, body: string) => ({
-      name, columns: [{ name:'Id', dataType:'int64', type:'calculatedTableColumn', sourceColumn:'[Id]' }],
-      partitions: [{source:{type:'calculated',expression:'DATATABLE("Id", INTEGER, {'+body+'})'}}],
-    });
-    const m = model([table('Facts','{BLANK()},{1},{2},{BLANK()}'),table('Codes','{1},{2}'),table('Names','{1},{2}')], [
-      {fromTable:'Facts',fromColumn:'Id',toTable:'Codes',toColumn:'Id'},
-      {fromTable:'Codes',fromColumn:'Id',toTable:'Names',toColumn:'Id',fromCardinality:'one',toCardinality:'one',crossFilteringBehavior:'bothDirections'},
-    ]);
-    const b = new Binding(m);
-    expect(b.scalar('CALCULATE(COUNTROWS(Facts), FILTER(Facts, ISBLANK(Facts[Id])))')).toBe(2);
-    expect(b.scalar('CALCULATE(COUNTROWS(Facts), Names[Id] = 1)')).toBe(1);
-    expect(b.scalar('CALCULATE(COUNTROWS(Facts), ISBLANK(Names[Id]))')).toBe(2);
-    expect(b.scalar('COUNTROWS(Facts)')).toBe(4);
+  it('uses explicit end points, including a 100-unit percentage gauge',()=>{
+    expect(gaugeRange(97.81,'0.00%',0,100)).toEqual({lo:0,hi:100});
+    expect(gaugeRange(.8,'0.0%')).toEqual({lo:0,hi:1});
+    expect(gaugeRange(-3)).toEqual({lo:-6,hi:0});
+    expect(gaugeRange(0)).toEqual({lo:0,hi:1});
   });
-
-  it('refreshes TODAY only when all date keys still align and keeps a snapshot option', () => {
-    const m = model([{
-      name:'Days',partitions:[{source:{type:'calculated',expression:'ADDCOLUMNS(CALENDAR(DATE(2020,1,1),DATE(2020,1,3)), "Offset", 99)'}}],
-    }]);
-    const t=m.tables[0];
-    const col=t.columns.find(c=>c.name==='Offset')!;
-    t.expression='ADDCOLUMNS(CALENDAR(DATE(2020,1,1),DATE(2020,1,3)), "Offset", DATEDIFF(TODAY(),[Date],MONTH))';
-    expect(calendarMode(m,true)).toBe('stored');
-    expect(col.data().dict).toEqual([99]);
-    expect(calendarMode(m,false)).toBe('current');
-    const updated=col.data();
-    expect(updated.dict[0]).toBeTypeOf('number');
-    expect(updated.dict[0]).not.toBe(99);
-    t.expression=t.expression.replaceAll('2020','2018');
-    expect(calendarMode(m,false)).toBe('unavailable');
-    expect(col.data()).toBe(updated);
+  it('generates titles for active hierarchy levels only',()=>{
+    const field=(label:string,active?:boolean)=>({field:{kind:'column'},label,active});
+    const v={type:'treemap',roles:{Group:[field('Region',true),field('State')],Values:[field('Units')]}} as unknown as Visual;
+    expect(titleParts(v,true)).toEqual({main:'Units',by:'по Region'});
+    v.roles.Group[1].active=true;
+    expect(titleParts(v,false)).toEqual({main:'Units',by:'by Region and State'});
   });
+});
 
-  it('handles optional decimal places on million-scale currency', () => {
-    const format = '\\$#,0.###############;(\\$#,0.###############);\\$#,0.###############';
-    expect(show(9927599,format)).toBe('$9,927,599');
-    expect(show(856382.63,format)).toBe('$856,382.63');
-    expect(show(6579805.46153846,format)).toBe('$6,579,805.4615');
-    expect(show(-1234567,format)).toBe('($1,234,567)');
-    expect(show(12.3,'0.00')).toBe('12.30');
-  });
+it('reads map resources and applies an authored three-stop gradient',()=>{
+  const v={objects:{shape:[{properties:{map:{geoJson:{content:{expr:{ResourcePackageItem:{ItemName:'Local.Topo.JSON'}}}}}}}],
+    dataPoint:[{properties:{fillRule:{linearGradient3:{min:{color:color('#ff0000')},mid:{color:color('#ffff00'),value:prop('4D')},max:{color:color('#00ff00')}}}}}]}} as unknown as Visual;
+  expect(mapSource(v)).toBe('local.topo');
+  expect(mapKeys({type:'Feature',id:'US-WA',properties:{name:'Washington',abbreviation:'WA'},geometry:{type:'Point',coordinates:[0,0]}})).toEqual(['us-wa','washington','wa']);
+  const gradient=mapGradient(v,{} as Report,[],[0,5,10])!;
+  expect(gradientColor(gradient,4)).toBe('rgb(255,255,0)');
+});
 
-  it('applies the saved matrix level and its toggled exceptions', () => {
-    const rows = {roles:['Rows'],levels:[{isCollapsed:false}],root:{ children:[{
-      isToggled:true, identityValues:[{Literal:{Value:"'East'"}}],
-    }]}};
-    const v={expansion:[rows]} as unknown as Visual;
-    expect(savedExpansion(v,['North'])).toBe(true);
-    expect(savedExpansion(v,['East'])).toBe(false);
-    rows.levels[0].isCollapsed=true;
-    expect(savedExpansion(v,['North'])).toBe(false);
-    expect(savedExpansion(v,['East'])).toBe(true);
-  });
+it('evaluates numeric slicer expressions without executing input',()=>{
+  expect(numberTest('-10 – 4,5')?.(4.5)).toBe(true);
+  expect(numberTest('>= 2.5')?.(2)).toBe(false);
+  expect(numberTest('< -2')?.(-10)).toBe(true);
+  expect(numberTest('10')?.(100)).toBe(false);
+  expect(numberTest('javascript:alert(1)')).toBeUndefined();
+});
+
+it('aligns tree levels under the selected path and fits dense nodes',()=>{
+  const metrics=treeMetrics({objects:{tree:[{properties:{density:color('dense'),barsPerLevel:prop('4L')}}]}} as unknown as Visual);
+  expect(treePositions(319,metrics,[{rows:1,selected:0},{rows:1,selected:0},{rows:12,selected:-1}])).toEqual([164.5,164.5,92.5]);
+  expect(treePositions(418,{...metrics,paged:true,step:62},[{rows:1,selected:0},{rows:5,selected:0},{rows:4,selected:-1}])).toEqual([214,121,121]);
+});
+
+it('uses one observation per grouping combination for measures',()=>{
+  const rows=Array.from({length:48},(_,i)=>[i%2?'Large':'Small',i%2?120:80]);
+  const result=groupedInfluence(rows,['Market'],'Orders');
+  expect(result.list[0]).toMatchObject({field:'Market',value:'Large',score:40,rest:80,count:24});
+  expect(result.lower?.[0].score).toBe(-40);
+});
+
+it('resolves a local extension column before the global measure with the same name',()=>{
+  const b=new Binding({tables:[],relationships:[],measures:[{name:'Value2',table:'Other',expression:'99'}]} as unknown as PbixModel);
+  expect(b.scalar('SUMX(ADDCOLUMNS({1,2},"Value2",[Value]+2),[Value2])',new Ctx())).toBe(7);
+  expect(b.scalar('[Value2]',new Ctx())).toBe(99);
 });

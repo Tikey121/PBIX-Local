@@ -72,7 +72,7 @@ try {
   await page.getByRole('button', { name: 'EN', exact: true }).click()
   await page.getByRole('button', { name: 'Open file', exact: true }).waitFor()
   await page.locator('input[type=file][accept]').setInputFiles(path.join(samples, 'store-sales.pbix'))
-  await page.getByText('$22.1M', { exact: true }).waitFor({ timeout: 60_000 })
+  await page.getByText('$22M', { exact: true }).waitFor({ timeout: 60_000 })
   await page.getByText('Jan', { exact: true }).first().waitFor({ timeout: 60_000 })
   await page.getByRole('tab', { name: 'Data', exact: true }).click()
   await page.locator('.pv-table').first().waitFor({ timeout: 30_000 })
@@ -83,7 +83,7 @@ try {
   const result = {
     executable: path.basename(executable),
     openedReport: await page.locator('.file-summary-name').textContent(),
-    reportRendered: await page.getByText('$22.1M', { exact: true }).count(),
+    reportRendered: await page.getByText('$22M', { exact: true }).count(),
     language: await page.locator('html').getAttribute('lang'),
     forkText,
     forkHref,

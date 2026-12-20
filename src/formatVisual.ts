@@ -1,5 +1,5 @@
 import { DateTime, type Value } from 'daxlang';
-import { lit, paintOf, type Json, type Visual } from './report.js';
+import { themeProperties, lit, type Json, type Visual } from './report.js';
 
 /** A report may use Power BI font aliases, rather than an installed font family. */
 export function fontFor(el: HTMLElement, family: unknown) {
@@ -28,7 +28,13 @@ export function visualStyle(v: Visual, key: string, series?: string): Json {
 /** Levels give a default state. A toggled child reverses it, even for a collapsed branch. */
 export function savedExpansion(v: Visual, path: Value[]) {
   const rows = v.expansion?.find((e: Json) => e.roles?.includes('Rows'));
-  if (!rows) return lit(visualStyle(v, 'rowHeaders').stepped) === false;
+  if (!rows) {
+    const head = visualStyle(v,'rowHeaders');
+    // Legacy matrices without expansionStates store the visible levels
+    // on their projections. An inactive ancestor indicates a drill path.
+    return lit(head.stepped) === false || lit(visualStyle(v,'general').layout) === 'Tabular' ||
+      (!!v.roles.Rows && v.roles.Rows.length > path.length && v.roles.Rows.slice(0,path.length+1).every(p=>p.active === true));
+  }
   let node = rows.root;
   for (const value of path) {
     node = node?.children?.find((child: Json) => {
@@ -40,21 +46,28 @@ export function savedExpansion(v: Visual, path: Value[]) {
   return !!level && (level.isCollapsed !== true) !== !!node?.isToggled;
 }
 
-export function styleMatrix(v: Visual, table: HTMLTableElement, palette: string[]) {
-  const head = visualStyle(v,'columnHeaders'), values = visualStyle(v,'values');
-  const color = paintOf(head.fontColor, palette), back = paintOf(head.backColor, palette);
-  const size = Number(lit(head.fontSize));
-  for (const th of table.querySelectorAll<HTMLTableCellElement>('thead th')) {
-    if (color) th.style.color = color;
-    if (back) th.style.backgroundColor = back;
-    if (size > 0) th.style.fontSize = Math.max(10, Math.min(size * 4/3, 19)) + 'px';
-    fontFor(th, lit(head.fontFamily));
+/** In cartesian charts a series can be styled by measure metadata or by
+ * its legend member. Theme values are primitives, visual properties are
+ * Literal expressions, and structured fills remain available to paintOf. */
+export function chartStyle(v: Visual, themes: Json[] | undefined, key: string, series?: string, ref?: string): Json {
+  const preset = lit(v.container?.stylePreset?.[0]?.properties?.name);
+  const defaults = themeProperties(themes, v.type, key, (typeof preset === 'string' && preset) || '*');
+  const props = { ...defaults, ...visualStyle(v, key) };
+  if (series !== undefined || ref) {
+    const entries = v.objects?.[key] ?? [];
+    for (const entry of entries) {
+      const selector = entry.selector;
+      if (ref && selector?.metadata === ref && !selector.data) Object.assign(props, entry.properties);
+    }
+    for (const entry of entries) {
+      const selector = entry.selector;
+      const value = lit(selector?.data?.[0]?.scopeId?.Comparison?.Right);
+      if (value !== undefined && String(value) === series && (!selector.metadata || selector.metadata === ref)) Object.assign(props, entry.properties);
+    }
   }
-  const first = paintOf(values.backColorPrimary, palette), second = paintOf(values.backColorSecondary, palette);
-  if (first) table.style.setProperty('--pv-row-first', first);
-  if (second) table.style.setProperty('--pv-row-second', second);
-  if (lit(values.bandedRowHeaders) === true) table.classList.add('pv-banded-head');
-  const grid = visualStyle(v,'grid');
-  const gap = Number(lit(grid.rowPadding));
-  if (gap >= 0) table.style.setProperty('--pv-matrix-pad', Math.min(12,gap+1)+'px');
+  for (const k of Object.keys(props)) {
+    const value = lit(props[k]);
+    if (value !== undefined) props[k] = value;
+  }
+  return props;
 }

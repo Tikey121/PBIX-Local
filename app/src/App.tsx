@@ -48,6 +48,9 @@ function App() {
   const folderRef = useRef<HTMLInputElement>(null)
   const exportDialog = useRef<HTMLDialogElement>(null)
   const stateRef = useRef<(() => string) | null>(null)
+  const pictureRef = useRef<(() => string[]) | null>(null)
+  const [links,setLinks] = useState<string[]>([])
+  const [includeImages,setIncludeImages] = useState(false)
   const saveState = useRef<HTMLInputElement>(null)
   const shellRef = useRef<HTMLElement>(null)
   const dragDepth = useRef(0)
@@ -118,6 +121,8 @@ function App() {
   }, [])
 
   const askExport = (reportOnly: boolean) => {
+    setIncludeImages(false)
+    setLinks(reportOnly ? pictureRef.current?.() ?? [] : [])
     setLight(reportOnly || !allHtmlExports)
     exportDialog.current?.showModal()
   }
@@ -129,8 +134,10 @@ function App() {
     setExporting(true)
     setNotice('')
     try {
-      await exportInteractiveHtml(opened, language, task, saveState.current?.checked ? stateRef.current?.() : undefined, light)
-      setNotice('exportReady')
+      const permitted = new Set(pictureRef.current?.() ?? [])
+      const images=includeImages ? links.filter(url=>permitted.has(url)) : []
+      const count=await exportInteractiveHtml(opened, language, task, saveState.current?.checked ? stateRef.current?.() : undefined, light,images)
+      setNotice(count<images.length?'partialImages':'exportReady')
     } catch {
       if (!task.signal.aborted) setNotice('exportFailed')
     } finally {
@@ -223,6 +230,10 @@ function App() {
           <p id="export-privacy">{t.confirmPrivacy}</p>
           <div className="dialog-hosts">{opened.name}</div>
           <label className="save-state"><input type="checkbox" defaultChecked ref={saveState} />{t.saveState}</label>
+          {light && links.length>0 && <label className="save-state">
+            <input type="checkbox" checked={includeImages} onChange={e=>setIncludeImages(e.target.checked)} />
+            <span>{t.includeImages} ({links.length>256?'256+':links.length})<br/>{[...new Set(links.map(url=>new URL(url).host))].join(', ')}</span>
+          </label>}
           <div className="dialog-actions">
             <button className="button button-secondary" type="button" autoFocus onClick={() => exportDialog.current?.close()}>{t.cancel}</button>
             <button className="button button-primary" type="button" onClick={() => {
@@ -312,7 +323,7 @@ function App() {
           </footer>
         </section>
       ) : (
-        <EngineView key={opened.id} opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} onHasReport={setHasReport} stateRef={stateRef} />
+        <EngineView key={opened.id} opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} onHasReport={setHasReport} stateRef={stateRef} pictureRef={pictureRef} />
       )}
     </main>
   )

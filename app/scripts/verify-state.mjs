@@ -17,25 +17,29 @@ const entries = fs.readdirSync(project, { recursive: true, withFileTypes: true }
 export async function checkStoreState(page) {
   const workers = page.workers()
   await page.locator('svg title').filter({ hasText: /^Fashions Direct\s+\$15,658,108/ }).first().locator('xpath=..').click()
-  await text(page, '$15.7M')
+  await text(page, '$16M')
   for (const name of ['RU', 'EN']) {
     await lang(page, name)
-    await text(page, '$15.7M')
-    assert.equal(await page.getByText('$22.1M', { exact: true }).count(), 0)
+    const sales=page.locator('.pv-card').filter({hasText:'This Year Sales'}).locator('.pv-value')
+    await sales.filter({hasText:name==='RU'?'$16 млн':'$16M'}).waitFor()
+    assert.equal((await sales.getAttribute('title')).replace(/[^0-9]/g,''),'15658108')
+    assert.equal(await page.getByText(name==='RU'?'$22 млн':'$22M', { exact: true }).count(), 0)
     if (workers.length) assert.ok(page.workers().includes(workers[0]))
   }
-  console.log('Store Sales EN/RU/EN kept $15.7M')
+  console.log('Store Sales EN/RU/EN kept 15,658,108 with localized display units')
 }
 
 export async function checkBakery(page) {
-  await text(page, '$2.15M')
+  await page.locator('.pv-value').filter({hasText:'$2 млн'}).waitFor()
+  assert.equal((await page.locator('.pv-value').filter({hasText:'$2 млн'}).getAttribute('title')).replace(/[^0-9]/g,''),'2148235')
   await page.getByRole('button', { name: '2025', exact: true }).click()
-  await text(page, '$1.38M')
+  await text(page, '$1 млн')
+  assert.equal((await page.locator('.pv-value').filter({hasText:'$1 млн'}).getAttribute('title')).replace(/[^0-9]/g,''),'1379849')
   await page.locator('.pv-zoom').press('ArrowRight')
   const zoom = await page.locator('.pv-zoom').inputValue()
   assert.notEqual(zoom, '100')
   await lang(page, 'EN')
-  await text(page, '$1.38M')
+  await text(page, '$1M')
   assert.equal(await page.locator('.pv-zoom').inputValue(), zoom)
   assert.equal(await page.locator('.pv-tile').filter({ hasText: '2025' }).getAttribute('aria-pressed'), 'true')
   await page.getByRole('tab', { name: 'Data', exact: true }).click()
@@ -54,7 +58,7 @@ export async function checkBakery(page) {
   assert.equal(await page.locator('.pv-try').inputValue(), '1+1')
   assert.equal(await page.locator('.pv-answer').innerText(), '2')
   await page.getByRole('tab', { name: 'Report', exact: true }).click()
-  await text(page, '$1.38M')
+  await text(page, '$1M')
   await page.locator('.pv-page').filter({ hasText: 'Stores' }).click()
   await lang(page, 'RU')
   assert.equal(await page.locator('.pv-page[aria-current=true]').innerText(), 'Stores')
@@ -108,7 +112,8 @@ export async function checkOpening(page, allExports = false) {
   await lang(page, 'RU')
   const zip = zipSync(Object.fromEntries(entries.map(([k, v]) => ['Bakery/' + k, v])))
   await open(fake('project.zip', zip))
-  await text(page, '$2.15M')
+  await page.locator('.pv-value').filter({hasText:'$2 млн'}).waitFor()
+  assert.equal((await page.locator('.pv-value').filter({hasText:'$2 млн'}).getAttribute('title')).replace(/[^0-9]/g,''),'2148235')
   assert.ok(await page.locator('.export-light').isEnabled())
   if (allExports) assert.ok(await page.locator('.export-button').isEnabled())
   else assert.equal(await page.locator('.export-button,.export-go').count(), 0)
@@ -124,7 +129,8 @@ export async function dropProject(page) {
     for (const type of ['dragEnter', 'dragOver', 'drop']) {
       await cdp.send('Input.dispatchDragEvent', { type, x: box.x + 12, y: box.y + 12, data })
     }
-    await text(page, '$2.15M')
+    await page.locator('.pv-value').filter({hasText:'$2 млн'}).waitFor()
+    assert.equal((await page.locator('.pv-value').filter({hasText:'$2 млн'}).getAttribute('title')).replace(/[^0-9]/g,''),'2148235')
     assert.equal(await page.locator('.file-summary-name').innerText(), 'Harbor Bakery.pbip')
   } finally {
     await cdp.detach()

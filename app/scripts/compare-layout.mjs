@@ -27,11 +27,13 @@ async function shot(page, output) {
   // Sandboxed extensions initialize asynchronously after the native visuals.
   if (await canvas.locator('iframe.pv-frame').count()) await page.waitForTimeout(3000)
   const details = await canvas.evaluate(el => {
-    const boxes = Array.from(el.querySelectorAll(':scope > [data-vid]'),
-      v => [v.dataset.vid, v.offsetLeft, v.offsetTop, v.offsetWidth, v.offsetHeight])
+    const rect = el.getBoundingClientRect()
+    const boxes = Array.from(el.querySelectorAll(':scope > [data-vid]'), v => {
+      const b = v.getBoundingClientRect()
+      return [v.dataset.vid,...[b.x-rect.x,b.y-rect.y,b.width,b.height].map(x => Math.round(x*100)/100)]
+    })
     const warnings = Array.from(el.querySelectorAll('.pv-warn,.pv-wait,.pv-flag,.pv-inner > .pv-small'),
       v => v.title || v.textContent.slice(0,140))
-    const rect = el.getBoundingClientRect()
     // A product name such as "Infinity zip 100" is valid report text.
     const invalid = [...el.querySelectorAll('td,th,.pv-value,svg text')].some(node=>
       /^[£$€¥+-]?\s*(?:NaN|Infinity)\s*%?$/i.test(node.textContent.trim()))
@@ -150,8 +152,14 @@ export async function compareReports(filenames, desktop) {
             sourceBoxes:source.length,missing:delta.filter(d=>d==null).length,deltaPx:Math.round(Math.max(0,...delta)*100)/100,
             extensions:{app:a.extensions,light:h.extensions},types:source.map(v=>v.type),content:a.text, difference:a.text===h.text?undefined:h.text, warnings:a.warnings, invalidNumbers: a.invalid || h.invalid}
           if (process.env.PBIX_CHECK_BOOKS) {
+            const reveal=html.locator('.pv-reveal:visible[aria-pressed=false]')
+            if(await reveal.count()) {
+              await reveal.click()
+              await html.waitForFunction(()=>!document.querySelector('.pv-wait,[aria-busy=true]'))
+              result.revealed=true
+            }
             result.books = []
-            const buttons = html.locator('.pv-canvas .pv-tabletools button')
+            const buttons = html.locator('.pv-canvas .pv-tabletools :is(.pv-xlsx,.pv-matrix-export)')
             result.fallbacks = await html.locator('.pv-canvas [data-fallback]').evaluateAll(items=>items.map(el=>el.dataset.fallback))
             assert.equal(await buttons.count(),result.fallbacks.length+source.filter(v=>['table','tableEx','pivotTable'].includes(v.type)).length, title)
             for (let k=0;k<await buttons.count();k++) {
@@ -159,7 +167,7 @@ export async function compareReports(filenames, desktop) {
               const id = await button.evaluate(b=>b.closest('[data-vid]').dataset.vid)
               const file = name+'-'+i+'-'+k+'.xlsx'
               const pending = html.waitForEvent('download',{timeout:45000})
-              await button.evaluate(b=>b.click())
+              await button.click()
               await (await pending).saveAs(path.join(dest,file))
               const data = fs.readFileSync(path.join(dest,file))
               const wb = new ExcelJS.Workbook()

@@ -3,7 +3,7 @@
 import { DateTime, type Value } from 'daxlang';
 import { decodeText, lit, themeColor, type Json } from './report.js';
 
-export interface Package { name: string; js: string; css: string; capabilities: Json; apiVersion?: string; r: boolean }
+export interface Package { name: string; js: string; css: string; capabilities: Json; apiVersion?: string; stringResources?: Record<string, Record<string,string>>; r: boolean }
 
 export function readPackage(b: Uint8Array): Package | undefined {
   try {
@@ -12,7 +12,7 @@ export function readPackage(b: Uint8Array): Package | undefined {
     // Some PBIX packages store the SDK's ellipsis as a literal question
     // mark, making its removeEllipses regular expression invalid.
     const js = String(j.content?.js ?? '').replaceAll(String.raw`/(?)|(\.\.\.)/g`, String.raw`/(…)|(\.\.\.)/g`);
-    return { name: j.visual?.displayName ?? j.visual?.name ?? '', js, css: String(j.content?.css ?? ''), capabilities: j.capabilities ?? {}, apiVersion: j.apiVersion, r: maps.some(m => m.scriptResult) };
+    return { name: j.visual?.displayName ?? j.visual?.name ?? '', js, css: String(j.content?.css ?? ''), capabilities: j.capabilities ?? {}, apiVersion: j.apiVersion, stringResources:j.stringResources, r: maps.some(m => m.scriptResult) };
   } catch { return undefined; }
 }
 
@@ -90,8 +90,8 @@ const HOST = String.raw`
     tooltipService: { enabled: function () { return false; }, show: noop, move: noop, hide: noop },
     eventService: { renderingStarted: noop, renderingFinished: noop, renderingFailed: function (o, r) { parent.postMessage({ pv: 'error', message: String(r || 'failed') }, '*'); } },
     persistProperties: noop, applyJsonFilter: noop, fetchMoreData: function () { return false; }, refreshHostData: noop, launchUrl: function (u) { parent.postMessage({ pv: 'link', url: String(u) }, '*'); }, displayWarningIcon: noop,
-    locale: 'en-US', allowInteractions: true, hostCapabilities: { allowInteractions: true }, instanceId: 'pv',
-    createLocalizationManager: function () { return { getDisplayName: function (k) { return k; } }; },
+    locale: window.__visualLocale, allowInteractions: true, hostCapabilities: { allowInteractions: true }, instanceId: 'pv',
+    createLocalizationManager: function () { return { getDisplayName: function (k) { return Object.prototype.hasOwnProperty.call(window.__visualStrings,k) ? window.__visualStrings[k] : k; } }; },
     storageService: { get: function () { return Promise.reject(); }, set: function () { return Promise.resolve(0); }, remove: noop },
     licenseManager: { getAvailableServicePlans: function () { return Promise.resolve({ plans: [], isLicenseUnsupportedEnv: false, isLicenseInfoAvailable: false }); }, notifyLicenseRequired: function () { return Promise.resolve(false); }, notifyFeatureBlocked: function () { return Promise.resolve(false); } },
     downloadService: { exportStatus: function () { return Promise.resolve(2); }, exportVisualsContent: function () { return Promise.resolve(false); } }
@@ -160,11 +160,24 @@ export const needsJQuery = (p: Package) => /(^|[^\w.$])(\$|jQuery)\s*[.(]/.test(
 
 const esc = (s: string) => s.replace(/<\/(script|style)/gi, '<\\/$1');
 
+// Resolve only translations already embedded in this report's package.
+export function visualStrings(p: Package, language: string) {
+  const all=p.stringResources ?? {};
+  const requested=language.toLowerCase().split('-')[0];
+  const locale=Object.keys(all).find(k=>k.toLowerCase()===language.toLowerCase()) ??
+    Object.keys(all).find(k=>k.toLowerCase().split('-')[0]===requested) ?? 'en-US';
+  const entries={...all['en-US'],...all[locale]};
+  const strings=Object.fromEntries(Object.entries(entries).filter(([,value])=>typeof value==='string'));
+  return {locale,strings};
+}
+
 /** The frame's whole document. */
-export function frameDocument(p: Package, guid: string, palette: string[], extra = '', imageHosts: string[] = []): string {
+export function frameDocument(p: Package, guid: string, palette: string[], extra = '', imageHosts: string[] = [], language='en-US'): string {
   // Pictures from the web only from the hosts allowed; the frame says which ones it was refused.
   const img = ['data:', 'blob:', ...imageHosts.map(x => `https://${x}`)].join(' ');
+  const resources=visualStrings(p,language);
+  const json=(x:unknown)=>JSON.stringify(x).replace(/</g,'\\u003c');
   const csp = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src ${img}; font-src data:; media-src data: blob:`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;height:100%;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;font-size:12px;background:transparent}#v{position:absolute;inset:0}${esc(p.css)}</style></head><body><div id="v"></div>`
-    + `<script>window.__palette=${JSON.stringify(palette)};window.__guid=${JSON.stringify(guid)};${esc(HOST)}</script>${extra ? `<script>${esc(extra)}</script>` : ''}<script>${esc(p.js)}</script><script>${esc(BOOT)}</script></body></html>`;
+    + `<script>window.__palette=${json(palette)};window.__guid=${json(guid)};window.__visualLocale=${json(resources.locale)};window.__visualStrings=${json(resources.strings)};${esc(HOST)}</script>${extra ? `<script>${esc(extra)}</script>` : ''}<script>${esc(p.js)}</script><script>${esc(BOOT)}</script></body></html>`;
 }

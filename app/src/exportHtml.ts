@@ -1,3 +1,4 @@
+import { embedPictures } from './embedPictures'
 import { offlineOnly } from './offline'
 import type { beginExport } from 'pbixview'
 import type { Language } from './i18n'
@@ -19,13 +20,17 @@ function safeJsonString(value: string) {
     .replace(/\u2029/g, '\\u2029')
 }
 
-export async function exportInteractiveHtml(opened: OpenedFile, language: Language, task: ReturnType<typeof beginExport>, state?: string, light = false) {
+export async function exportInteractiveHtml(opened: OpenedFile, language: Language, task: ReturnType<typeof beginExport>, state?: string, light = false, links:string[] = []) {
   const { default: template } = await import('./assets/export-template.html?raw')
   const parts = template.split('%%PBIX_BASE64%%')
   if (parts.length !== 2) throw new Error('Invalid HTML template')
+  const include=light&&!offlineOnly&&links.length>0
+  const images=include ? await embedPictures(links,{
+    signal:task.signal,progress:(done,total)=>task.progress(done,total*2)
+  }) : []
   const prepare = (part: string) => part.replaceAll('%%PBIX_LANGUAGE%%', language).replaceAll('%%OFFLINE_ONLY%%', String(offlineOnly))
     .replaceAll('%%REPORT_ONLY%%', String(light))
-    .replace(/%%PBIX_NAME%%|%%VIEW_STATE%%/g, token => token === '%%PBIX_NAME%%' ? safeJsonString(opened.name) : state ? safeJsonString(state) : 'null')
+    .replace(/%%PBIX_NAME%%|%%VIEW_STATE%%|%%PICTURES%%/g, token => token === '%%PICTURES%%' ? JSON.stringify(images).replace(/</g,'\\u003c') : token === '%%PBIX_NAME%%' ? safeJsonString(opened.name) : state ? safeJsonString(state) : 'null')
   const chunks: BlobPart[] = [prepare(parts[0])]
   // Multiples of three allow concatenation of independently encoded blocks.
   const block = 3 * 128 * 1024
@@ -33,7 +38,7 @@ export async function exportInteractiveHtml(opened: OpenedFile, language: Langua
     task.signal.throwIfAborted()
     const end = Math.min(start + block, opened.bytes.length)
     chunks.push(new Blob([toBase64(opened.bytes.subarray(start, end))]))
-    task.progress(end, opened.bytes.length)
+    task.progress(end+(include?opened.bytes.length:0), opened.bytes.length*(include?2:1))
     await new Promise(resolve => setTimeout(resolve, 0))
   }
   task.signal.throwIfAborted()
@@ -48,4 +53,5 @@ export async function exportInteractiveHtml(opened: OpenedFile, language: Langua
   anchor.click()
   anchor.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  return images.length
 }

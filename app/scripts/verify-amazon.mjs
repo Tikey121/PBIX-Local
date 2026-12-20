@@ -40,7 +40,7 @@ async function test(p,mode){
  await p.waitForTimeout(600)
  console.log('WordCloud',await cloud.count())
  await p.screenshot({path:path.join(out,mode+'.png')})
- const view=await v.locator('tr').evaluateAll(rs=>rs.map(r=>Array.from(r.cells,c=>c.textContent)))
+ const view=await v.locator('thead tr,tbody tr').evaluateAll(rs=>rs.map(r=>Array.from(r.cells,c=>c.textContent)))
  const btn=v.locator('.pv-xlsx')
  assert.equal(await btn.count(),1)
  await v.hover()

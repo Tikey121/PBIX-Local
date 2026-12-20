@@ -61,11 +61,31 @@ export function gradientColor(stops: GradientStop[], x: number) {
   return mix(a.color, b.color, (x - a.value) / (b.value - a.value || 1));
 }
 
+interface ColorTheme {
+  baseTheme?: string;
+  styleThemes?: Json[];
+}
+
+/** DAX conditional formatting measures may return a named theme slot. */
+function namedThemeColor(name: string, report?: ColorTheme) {
+  if (!report) return;
+  for (const theme of [...(report.styleThemes ?? [])].reverse()) {
+    const c = Object.hasOwn(theme, name) ? theme[name] : undefined;
+    if (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)) return c;
+  }
+  if (!/^Fluent2/i.test(report.baseTheme ?? '')) return;
+  const defaults: Record<string, string> = { good: '#9FD89F', neutral: '#FDCFB4', bad: '#EEACB2', foregroundNeutralTertiary: '#BDBDBD' };
+  if (Object.hasOwn(defaults, name)) return defaults[name];
+}
+
 /** A colour from a rule: a literal, a theme colour, a gradient over a value, cases, or a measure that returns one. */
-export function colorOf(c: Json, look: Lookup, palette: string[]): string | undefined {
+export function colorOf(c: Json, look: Lookup, palette: string[], report?: ColorTheme): string | undefined {
   const e = c?.solid?.color?.expr ?? c?.solid?.color ?? c?.expr ?? c;
   if (!e) return undefined;
-  if (e.Literal) { const v = lit({ Literal: e.Literal }); return typeof v === 'string' ? hex(v, palette) : undefined; }
+  if (e.Literal) {
+    const v = lit({ Literal: e.Literal });
+    return typeof v === 'string' ? hex(v, palette) : undefined;
+  }
   if (e.ThemeDataColor) return themeColor(e.ThemeDataColor, palette);
   if (e.FillRule) {
     const got = look(e.FillRule.Input);
@@ -75,11 +95,12 @@ export function colorOf(c: Json, look: Lookup, palette: string[]): string | unde
     return stops && gradientColor(stops, x);
   }
   if (e.Conditional) {
-    for (const k of e.Conditional.Cases ?? []) if (holds(k.Condition, look)) return colorOf(k.Value, look, palette);
-    return e.Conditional.DefaultValue ? colorOf(e.Conditional.DefaultValue, look, palette) : undefined;
+    for (const k of e.Conditional.Cases ?? []) if (holds(k.Condition, look)) return colorOf(k.Value, look, palette, report);
+    return e.Conditional.DefaultValue ? colorOf(e.Conditional.DefaultValue, look, palette, report) : undefined;
   }
   const got = (e.Measure || e.Aggregation) && look(e);
-  if (got && typeof got.value === 'string') return hex(got.value, palette) ?? (CSS_NAMES.has(got.value.toLowerCase()) ? got.value : undefined);
+  if (got && typeof got.value === 'string')
+    return hex(got.value, palette) ?? namedThemeColor(got.value, report) ?? (CSS_NAMES.has(got.value.toLowerCase()) ? got.value : undefined);
   return undefined;
 }
 const CSS_NAMES = new Set(['red', 'green', 'blue', 'orange', 'yellow', 'black', 'white', 'gray', 'grey', 'purple', 'pink', 'brown', 'transparent']);
@@ -116,7 +137,7 @@ function holds(c: Json, look: Lookup): boolean {
 }
 
 /** Icons by name, drawn as small symbols: the shape from the name, the colour from its level. */
-export function iconOf(name: Value | undefined): { ch: string; color: string } | undefined {
+export function iconOf(name: Value | undefined): { ch: string; color: string; } | undefined {
   if (typeof name !== 'string' || !name) return undefined;
   const n = name.replace(/^Shape/, '');
   const level = /High|Up|Green|Full|Check/.test(n) ? 2 : /Medium|Mid|Right|Yellow|Half|Exclamation|ThreeQuarter/.test(n) ? 1 : /Low|Down|Red|Empty|Quarter|X$|Cross/.test(n) ? 0 : 1;
@@ -133,4 +154,38 @@ export function iconOf(name: Value | undefined): { ch: string; color: string } |
 /** A key that names an input the same way inputsOf does. */
 export function keyOf(e: Json): string {
   return e?.SelectRef ? `sel:${e.SelectRef.ExpressionName}` : JSON.stringify(fieldOf(e));
+}
+
+/** Resolve symbolic gradient stops against the active themes without changing
+ * the stored expression. Apply this once per rule, not once per row. */
+export function gradientTheme(property: Json, report?: ColorTheme): Json {
+  const e = property?.solid?.color?.expr ?? property?.solid?.color ?? property?.expr ?? property;
+  const fill = e?.FillRule,
+    rule = fill?.FillRule;
+  const key = rule?.linearGradient3 ? 'linearGradient3' : 'linearGradient2';
+  const gradient = rule?.[key];
+  if (!gradient) return property;
+  const fluent = /^Fluent2/i.test(report?.baseTheme ?? '');
+  const colors: Record<string, string> = fluent ? { minColor: '#FCE4D6', midColor: '#FAFAFA', maxColor: '#D4EDFC' } : {};
+  for (const theme of report?.styleThemes ?? []) {
+    for (const [name, prop] of [
+      ['minColor', 'minimum'],
+      ['midColor', 'center'],
+      ['maxColor', 'maximum'],
+    ]) {
+      if (typeof theme?.[prop] === 'string' && /^#[0-9a-f]{6}$/i.test(theme[prop])) colors[name] = theme[prop];
+    }
+  }
+  const out = { ...gradient };
+  for (const k of ['min', 'mid', 'max']) {
+    const token = lit(gradient[k]?.color);
+    if (typeof token !== 'string' || !Object.hasOwn(colors, token)) continue;
+    out[k] = { ...gradient[k], color: { Literal: { Value: "'" + colors[token] + "'" } } };
+  }
+  const expr = { ...e, FillRule: { ...fill, FillRule: { ...rule, [key]: out } } };
+  if (property?.solid?.color) {
+    const { solid } = property;
+    return { ...property, solid: { ...solid, color: solid.color.expr ? { ...solid.color, expr } : expr } };
+  }
+  return property?.expr ? { ...property, expr } : expr;
 }

@@ -49,8 +49,35 @@ export function treeLevels(v: Visual, b: Binding, expr: string, context: Ctx, ma
   return { levels, cut };
 }
 
+export interface TreeMetrics { width:number; gap:number; step:number; visible:number; paged:boolean }
+
+export function treeMetrics(v:Visual):TreeMetrics {
+  const properties=v.objects.tree?.[0]?.properties, bar=v.objects.dataBars?.[0]?.properties;
+  const dense=lit(properties?.density)==='dense', effective=Number(lit(properties?.effectiveBarsPerLevel));
+  const width=Math.max(70,Math.min(520,Math.round(1.3*Number(lit(bar?.dataBarWidthPercent)??100))));
+  return {width,gap:dense?32:50,step:dense?48:62,
+    visible:Math.max(1,Math.min(100,effective || Number(lit(properties?.barsPerLevel)??10))),paged:effective>0};
+}
+
+/** Align each set of children with its selected parent, shifting the group
+ * just enough to keep the last row inside the available scrolling region. */
+export function treePositions(height:number,metrics:TreeMetrics,columns:{rows:number;selected:number}[]) {
+  const {step,visible}=metrics;
+  const root=height/2+5;
+  let center=root;
+  return columns.map(({rows,selected})=>{
+    const count=Math.min(rows,visible);
+    const first=Math.max(56,Math.min(center-(count-1)*step/2, height-count*step-27));
+    center=metrics.paged ? root : first+step*Math.min(Math.max(0,selected),count-1);
+    return first;
+  });
+}
+
 /** Coordinates are local to the scrolling tree, independent of canvas zoom. */
-export function connectTree(tree: HTMLElement, curved: boolean) {
+export function connectTree(tree: HTMLElement, curved: boolean, metrics:TreeMetrics) {
+  tree.style.setProperty('--tree-width',metrics.width+'px');
+  tree.style.setProperty('--tree-space',metrics.gap+'px');
+  tree.style.setProperty('--tree-step',metrics.step+'px');
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('aria-hidden', 'true');
@@ -70,18 +97,41 @@ export function connectTree(tree: HTMLElement, curved: boolean) {
       const origin = columns[k-1].querySelector<HTMLElement>('.pv-treenode[aria-pressed=true] .pv-treetrack');
       if (!origin) continue;
       const a = pos(origin);
-      const first = (columns[k].querySelector('.pv-treebody')!.getBoundingClientRect().top - base.top)/scale;
-      a.y = Math.max(first, Math.min(a.y, tree.clientHeight));
+      const body=columns[k].querySelector<HTMLElement>('.pv-treebody')!;
+      const first=(body.getBoundingClientRect().top-base.top)/scale;
+      const bottom=first+body.clientHeight;
+      a.y = Math.max(56, Math.min(a.y, tree.clientHeight));
       for (const track of columns[k].querySelectorAll<HTMLElement>('.pv-treetrack')) {
         const b = pos(track);
-        if (b.y < first || b.y > tree.clientHeight) continue;
+        if (b.y < first || (b.y > bottom && metrics.paged)) continue;
         const path = document.createElementNS(ns, 'path'), mid = (a.right+b.left)/2;
         path.setAttribute('d', 'M'+a.right+' '+a.y+(curved ? ' C'+mid+' '+a.y+' '+mid+' '+b.y+' ' : ' L')+b.left+' '+b.y);
         if (track.closest('[aria-pressed=true]')) path.classList.add('pv-treeactive');
+        if (track.closest('.pv-tree-suggested')) path.classList.add('pv-tree-suggested-link');
         svg.append(path);
       }
     }
   };
   for (const col of columns) col.querySelector('.pv-treebody')!.addEventListener('scroll', connect);
-  requestAnimationFrame(connect);
+  requestAnimationFrame(()=>{
+    if (!tree.isConnected || !svg.isConnected || !tree.clientHeight) return;
+    const bodies=columns.map(c=>c.querySelector<HTMLElement>('.pv-treebody')!);
+    const positions=treePositions(tree.clientHeight,metrics,bodies.map(body=>({
+      rows:body.children.length,selected:[...body.children].findIndex(row=>row.querySelector('[aria-pressed=true]'))
+    })));
+    bodies.forEach((body,i)=>{
+      body.style.marginTop=Math.max(0,positions[i]-56)+'px';
+      if(metrics.paged && body.children.length>metrics.visible) {
+        body.style.maxHeight=metrics.step*metrics.visible-2+'px';
+        const more=document.createElement('button');
+        more.className='pv-tree-more';
+        more.type='button';
+        more.textContent='⌄';
+        more.setAttribute('aria-label',columns[i].querySelector('.pv-treeheading')?.textContent??'⌄');
+        more.onclick=()=>{body.scrollTop=body.scrollTop+body.clientHeight>=body.scrollHeight-2?0:body.scrollTop+metrics.step*metrics.visible;};
+        body.after(more);
+      }
+    });
+    connect();
+  });
 }

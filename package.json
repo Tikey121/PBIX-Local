@@ -1,6 +1,6 @@
 {
   "name": "pbixview",
-  "version": "0.0.16",
+  "version": "0.0.17",
   "description": "Reads Power BI files (.pbix, .pbit) in the browser: tables, formulas, queries, report pages",
   "license": "MIT",
   "type": "module",

@@ -68,6 +68,15 @@ export function textShown(el: Element | null, visible: Visible, inset = 1): stri
   const range = document.createRange()
   const parts: string[] = []
   for (const node of el.childNodes) {
+    // Pie and category labels may be split across SVG tspan lines.
+    // Inspect each line's actual paint and clipping independently. Do
+    // not read nested title/desc, metadata or off-screen alternatives.
+    if (svg && node instanceof SVGTSpanElement) {
+      const line = textShown(node,visible,inset)
+      if (!line) return ''
+      parts.push(line)
+      continue
+    }
     if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue
     range.selectNodeContents(node)
     const regions = [...range.getClientRects()]
@@ -83,7 +92,7 @@ export function textShown(el: Element | null, visible: Visible, inset = 1): stri
     }
     parts.push(node.textContent)
   }
-  return parts.join('').trim()
+  return parts.join(svg ? ' ' : '').trim()
 }
 
 function screenTable(table: HTMLTableElement, title: string, visible: Visible, meta?: {columns: number[]; depths: number[]}): ScreenBlock | undefined {
@@ -176,7 +185,7 @@ export function snapshot(viewer: HTMLElement): Snapshot {
   for (const box of visuals) {
     if (box.querySelector('.pv-slicer, .pv-qna')) continue
     const block = box.querySelector('.pv-warn, iframe') ? undefined : snapshotVisual(box,visible)
-    if (block) result.blocks.push(block)
+    if (block) result.blocks.push({...block, numberLocale: document.documentElement.lang.startsWith('ru') ? 'ru' : 'en'})
     else result.skipped++
   }
   return result

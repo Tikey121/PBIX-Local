@@ -6,10 +6,71 @@ import type { FieldExpr } from './report.js';
 
 export interface Influence { field: string; value: string; raw: Value[]; score: number; group: number; rest: number; count: number; p?: number; step?: number }
 export interface Breakdown { label: string; value: number; count: number }
-export interface Influencers { kind: 'share' | 'average'; target: string; targetValue?: string; overall: number; list: Influence[]; detail: Map<string, Breakdown[]> }
+export interface Influencers { kind: 'share' | 'average'; target: string; targetValue?: string; overall: number; list: Influence[]; lower?: Influence[]; sampled?: boolean; detail: Map<string, Breakdown[]> }
 
 const q = (t: string) => `'${t.replace(/'/g, "''")}'`, b = (c: string) => `[${c.replace(/]/g, ']]')}]`;
 const lit = (v: Value) => (typeof v === 'string' ? `"${v.replace(/"/g, '""')}"` : v instanceof DateTime ? `DATE(${String(v).slice(0, 10).split('-').map(Number).join(',')})` : String(v));
+
+// Measures must be evaluated once for each distinct combination of
+// explanatory fields. A sum over the entire category is not a sample mean.
+export function groupedInfluence(rows:Value[][], fields:string[], target:string, sampled=false):Influencers {
+  const y=fields.length, detail=new Map<string,Breakdown[]>(), list:Influence[]=[];
+  const data=rows.filter(r=>typeof r[y]==='number'&&Number.isFinite(r[y]));
+  const summarize=(values:number[])=>{
+    let mean=0,m2=0,n=0;
+    for(const value of values){const delta=value-mean;mean+=delta/++n;m2+=delta*(value-mean);}
+    return {mean,n,variance:n>1?m2/(n-1):0};
+  };
+  const overall=summarize(data.map(r=>r[y] as number)).mean;
+  fields.forEach((field,k)=>{
+    const groups=new Map<Value,number[]>();
+    for(const row of data){
+      const key=row[k];
+      if(key==null || key instanceof DateTime)continue;
+      const group=groups.get(key)??[];group.push(row[y] as number);groups.set(key,group);
+    }
+    if(groups.size<2)return;
+    const parts:Breakdown[]=[];
+    const keys=[...groups.keys()];
+    const continuous=keys.length>10&&keys.every(x=>typeof x==='number');
+    if(!continuous&&keys.length>300)return;
+    const bins:Value[][]=[];
+    // A numeric driver is evaluated per population standard deviation.
+    // Quantile bins below describe its distribution, not separate drivers.
+    if(continuous){
+      const pairs=data.filter(r=>typeof r[k]==='number');
+      const x=summarize(pairs.map(r=>r[k] as number)), yStats=summarize(pairs.map(r=>r[y] as number));
+      const sd=Math.sqrt(x.variance*(x.n-1)/x.n);
+      if (x.n>=20 && sd>0 && yStats.variance>0) {
+        const cov=pairs.reduce((sum,r)=>sum+((r[k] as number)-x.mean)*((r[y] as number)-yStats.mean),0)/(x.n-1);
+        const correlation=Math.max(-1,Math.min(1,cov/Math.sqrt(x.variance*yStats.variance)));
+        const t=Math.abs(correlation)*Math.sqrt((x.n-2)/Math.max(Number.EPSILON,1-correlation**2));
+        const p=2*(1-tcdf(t,x.n-2));
+        const score=cov/x.variance*sd;
+        if(p<.05)list.push({field,value:fmt(sd),raw:[],step:sd,score,group:yStats.mean+score,rest:yStats.mean,count:x.n,p});
+      }
+      keys.sort((a,b)=>Number(a)-Number(b));
+      const size=Math.ceil(keys.length/5);
+      for(let j=0;j<keys.length;j+=size)bins.push(keys.slice(j,j+size));
+    }else for(const x of keys)bins.push([x]);
+    for(const raw of bins){
+      const set=new Set(raw);
+      const selected=summarize(raw.flatMap(x=>groups.get(x)!));
+      const rest=summarize(data.filter(r=>!set.has(r[k])).map(r=>r[y] as number));
+      const label=continuous?fmt(Number(raw[0]))+' – '+fmt(Number(raw.at(-1))):show(raw[0]);
+      parts.push({label,value:selected.mean,count:selected.n});
+      if(continuous||selected.n<10||rest.n<10)continue;
+      const p=means(selected.mean, selected.variance, selected.n, rest.mean, rest.variance, rest.n);
+      if(p==null||p>=.05)continue;
+      list.push({field,value:label,raw,score:selected.mean-rest.mean,group:selected.mean,rest:rest.mean,count:selected.n,p});
+    }
+    if(!continuous)parts.sort((a,b)=>b.value-a.value);
+    detail.set(field,parts);
+  });
+  list.sort((a,b)=>b.score-a.score);
+  const useful=list.filter(e=>Math.abs(e.score)>Math.abs(overall)*.01);
+  return {kind:'average',target,overall,detail,sampled,list:useful.filter(x=>x.score>0).slice(0,12),lower:useful.filter(x=>x.score<0).reverse().slice(0,12)};
+}
 
 export function keyInfluencers(bind: Binding, target: FieldExpr, targetLabel: string, targetValue: string | undefined, explain: { field: FieldExpr; label: string }[], ctx: Ctx): Influencers {
   const e = bind.engine, tref = bind.columnOf(target);
@@ -26,9 +87,20 @@ export function keyInfluencers(bind: Binding, target: FieldExpr, targetLabel: st
     metric = bind.expressionOf(target) ?? (tref ? `AVERAGE(${q(tref.table)}${b(tref.column)})` : '');
     if (!metric) throw new Error('This target cannot be analysed.');
   }
+  if(target.kind==='measure'||target.kind==='agg'){
+    const groupFields=explain.flatMap(x=>{
+      const ref=bind.columnOf(x.field)??(x.field.kind==='agg'?{table:x.field.table,column:x.field.name}:undefined);
+      return ref&&bind.col(ref)?[{ref,label:x.label}]:[];
+    });
+    if(groupFields.length){
+      const result=e.query(groupFields.map(x=>x.ref),[{name:'target',expression:metric}],ctx,{max:10000,ms:bind.ms});
+      if(result.errors[0])throw new Error(result.errors[0]);
+      return groupedInfluence(result.rows,groupFields.map(x=>x.label),targetLabel,result.truncated);
+    }
+  }
   // Groups are sized by the rows of the target's table, when it is a column.
   // A number column, or the average of one: its rows can be tested.
-  const yref = tref && continuous && !bind.expressionOf(target) ? tref : target.kind === 'agg' && target.fn === 1 ? { table: target.table, column: target.name } : undefined;
+  const yref = tref && continuous && !bind.expressionOf(target) ? tref : undefined;
   const sized = rows ?? tref?.table ?? yref?.table, count = sized ? `COUNTROWS(${q(sized)})` : '1';
   const overall = Number(e.scalar(metric, ctx) ?? 0);
   // What a significance test needs: row counts, and the spread of a number column.

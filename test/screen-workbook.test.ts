@@ -58,3 +58,17 @@ it('wraps multiline titles and cells without altering text, formulas or number f
   expect(sheet.getCell('B3').value).toBe(1203.4);
   expect(sheet.getCell('B3').numFmt).toBe('"$"#,##0.00');
 });
+
+it('exports only the displayed precision for Russian currency, shares and decimal commas',async () => {
+  const b = new ExcelJS.Workbook();
+  const block:ScreenBlock = {title:'',headerRows:0,numberLocale:'ru',rows:[
+    [{text:'$1\u00a0234,50',numeric:true},{text:'1,234',numeric:true},{text:'12,5%',numeric:true}],
+    [{text:'$22 млн',numeric:true},{text:'008,00',numeric:true},{text:'1,234'}]
+  ]};
+  await b.xlsx.load(Buffer.from(await (await screenWorkbook([block])).arrayBuffer()));
+  const s=b.worksheets[0];
+  expect(s.getRow(1).values).toEqual([,1234.5,1.234,0.125]);
+  expect(s.getCell('A1').numFmt).toBe('"$"#,##0.00');
+  expect(s.getCell('C1').numFmt).toBe('0.0%');
+  expect(s.getRow(2).values).toEqual([,'$22 млн','008,00','1,234']);
+});

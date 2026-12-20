@@ -6,7 +6,7 @@ import { termsOf, type Term } from './qna.js';
 
 const TYPES: Record<number, ColumnType> = { 2: 'string', 6: 'int', 8: 'double', 9: 'dateTime', 10: 'decimal', 11: 'boolean', 17: 'binary' };
 
-export interface PbixColumn extends Column { table: string; description?: string; category?: string; summarizeBy: number; kind: 'data' | 'calculated' }
+export interface PbixColumn extends Column { table: string; rowIdentity?: string; description?: string; category?: string; summarizeBy: number; kind: 'data' | 'calculated' }
 export interface PbixTable extends Table { columns: PbixColumn[]; description?: string; auto: boolean; expression?: string; query?: string; mode: 'import' | 'directQuery' | 'other' }
 export interface Hierarchy { table: string; name: string; levels: { name: string; column: string }[] }
 export interface Role { name: string; filters: { table: string; expression: string }[] }
@@ -85,6 +85,7 @@ export function readModel(dataModel: Uint8Array): PbixModel {
       return { codes, dict };
     };
     const parts = partitions.filter(p => p.TableID === t.ID);
+    const keyColumn = cols.find(c=>c.IsKey);
     const kind = Number(parts[0]?.Type ?? 0), mode = Number(parts[0]?.Mode ?? 0);
     outTables.push({
       name, rows,
@@ -106,6 +107,9 @@ export function readModel(dataModel: Uint8Array): PbixModel {
           format: opt(c.FormatString),
           description: opt(c.Description),
           category: opt(c.DataCategory),
+          // A lookup label can represent several entities with the same
+          // caption. Keep the key private to the grouping query.
+          rowIdentity: c.IsDefaultLabel && keyColumn && keyColumn !== c ? colName(keyColumn) : undefined,
           summarizeBy: Number(c.SummarizeBy ?? 1),
           kind: Number(c.Type ?? c.BindingType) === 2 ? 'calculated' as const : 'data' as const,
           expression: opt(c.Expression),

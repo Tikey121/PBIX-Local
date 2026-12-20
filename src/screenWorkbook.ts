@@ -3,12 +3,18 @@ import { Workbook, type ExportProgress } from './workbook.js';
 /** This boundary intentionally accepts only the user's preview. No data model,
  * query, report title, tooltip, expression or original filename is needed. */
 export interface ScreenCell { text: string; numeric?: boolean }
-export interface ScreenBlock { title: string; headerRows: number; rows: ScreenCell[][] }
+export interface ScreenBlock { numberLocale?: 'ru' | 'en'; title: string; headerRows: number; rows: ScreenCell[][] }
 
-function displayedNumber(text: string) {
+function displayedNumber(text: string, locale: ScreenBlock['numberLocale']) {
+  // A comma can be either a thousands separator or a decimal separator.
+  // Use the locale of the preview, not the OS locale or a hidden raw value.
+  if (locale === 'ru') {
+    if (!/^-?[$€£¥₹]?(?:0|[1-9]\d*|[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+)(?:,\d+)?%?$/.test(text)) return;
+    text=text.replace(',', '.').replace(/[ \u00a0\u202f]/g, ',');
+  }
   // Accept only simple renderer-generated number strings. Preserve compact
   // values, dates, leading zeros, scientific notation and all labels as text.
-  const match = /^(-?)([$€£¥]?)(0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)(\.\d+)?(%)?$/.exec(text);
+  const match = /^(-?)([$€£¥₹]?)(0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)(\.\d+)?(%)?$/.exec(text);
   if (!match) return;
   const [, sign, currency, units, decimals = '', pct] = match;
   if (currency && pct) return;
@@ -40,7 +46,7 @@ export async function screenWorkbook(blocks: readonly ScreenBlock[], options: Ex
       if (i < offset) return write(0,block.title,titleStyle);
       const heading = i < block.headerRows + offset;
       return block.rows[i - offset].map((item,k) => {
-        const num = !heading && item.numeric ? displayedNumber(item.text) : undefined;
+        const num = !heading && item.numeric ? displayedNumber(item.text,block.numberLocale) : undefined;
         return num ? write(k,num.v,book.styles.id(num.format))
           : write(k,item.text,heading ? book.header : 0);
       }).join('');

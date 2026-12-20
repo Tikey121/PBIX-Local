@@ -106,13 +106,20 @@ async function verifyMatrix(page, prefix) {
     assert.equal(sheet.getCell('A2').value, 'Bikes')
     assert.equal(Math.round(sheet.getCell('B2').value), 22417420)
     assert.equal(Math.round(sheet.getCell('B' + sheet.rowCount).value), 27921671)
-    assert.equal(sheet.getSheetValues().some(row => String(row[1]).includes('Warehouse')), count === 8)
+    assert.equal(sheet.getSheetValues().some(row => String(row[1]).includes('Warehouse')), count > 5)
   }
   if (prefix !== 'offline') {
     await page.locator('input[accept]').setInputFiles(sample('adventure-works'))
+    await matrix.getByText('Warehouse',{exact:true}).nth(3).waitFor()
+    await page.waitForFunction(()=>!document.querySelector('.pv-matrix[aria-busy=true]'))
+    await read(17)
+    const branches=matrix.locator('.pv-exp[aria-expanded=true]')
+    assert.equal(await branches.count(),4)
+    for(let i=0;i<4;i++) await branches.first().click()
+    await read(5)
     await expander.click()
   }
-  await matrix.getByText('Warehouse',{exact:true}).waitFor()
+  await matrix.getByText('Warehouse',{exact:true}).first().waitFor()
   await read(8)
   if (prefix === 'portable') await light(page,path.join(out,prefix+'-matrix.html'))
   else if (prefix !== 'offline') await confirmHtml(page, 'ru', path.join(out,prefix+'-matrix.html'))
@@ -136,7 +143,7 @@ export async function verifyTables(page, prefix) {
   const rows = await workbook(page, 52268, prefix + '-all')
   const expected = rows.filter(row => row[2] === 'France' && row[3] === 'High')
   assert.equal(expected.length, 970)
-  await page.locator('.pv-click:visible').first().click({ force: true })
+  await page.locator('g.pv-click:visible').filter({hasText:/^France\b/}).locator('circle').click()
   await page.locator('.pv-v:has(.pv-xlsx) tbody tr').first().filter({ hasText: 'France' }).waitFor()
   await workbook(page, 1963, prefix + '-france')
   for (const mode of ['split', 'And']) {
@@ -189,7 +196,7 @@ async function verify() {
     await project.close()
     await page.getByRole('button', { name: 'EN', exact: true }).click()
     await page.locator('input[type=file][accept]').setInputFiles(sample('store-sales'))
-    await page.getByText('$22.1M', { exact: true }).waitFor()
+    await page.getByText('$22M', { exact: true }).waitFor()
     await checkStoreState(page)
     let interrupted = 0
     const onDownload = () => interrupted++
@@ -205,7 +212,7 @@ async function verify() {
     await download(page,page.locator('dialog .button-primary'),snapshot)
     const saved = await create(true)
     await saved.goto(pathToFileURL(snapshot).href)
-    await saved.getByText('$15.7M',{exact:true}).waitFor()
+    await saved.locator('.pv-card').filter({hasText:'This Year Sales'}).getByText('$16M',{exact:true}).waitFor()
     await saved.close()
     const store = path.join(out, 'store-sales-interactive.html')
     await confirmHtml(page, 'en', store)

@@ -163,6 +163,12 @@ export function askModel(m: PbixModel, question: string, terms: Term[] = m.terms
   }));
   // A column filtered to one value says nothing as a category.
   if (!listOnly) gs = gs.filter(g => !picked.get(`${g.f.table}\u0001${g.f.name}`) || picked.get(`${g.f.table}\u0001${g.f.name}`)!.values.length > 1);
+  // Several named category members on a time axis are separate series.
+  if (timely && gs.length===1 && ys.length===1) {
+    const split=[...picked.values()].find(v=>v.values.length>1 && v.values.length<=20);
+    const series=split&&cols.find(c=>c.f.table===split.table&&c.f.name===split.column);
+    if (series && !gs.includes(series)) gs.push(series);
+  }
   // Shaped as in a file: the condition names the column, the inner query its order.
   if (top && gs[0] && ys[0]) filters.push({ field: gs[0].f, type: 'TopN', from: { q: gs[0].f.table }, sub: { by: ys[0].f, desc: top.desc, n: top.n }, where: [{ Condition: { In: { Expressions: [{ Column: { Expression: { SourceRef: { Source: 'q' } }, Property: gs[0].f.name } }], Table: { SourceRef: { Source: 'top' } } } } }] });
 
@@ -178,4 +184,36 @@ export function askModel(m: PbixModel, question: string, terms: Term[] = m.terms
   else if (kind === 'pieChart' || kind === 'donutChart') roles = { Category: gs.slice(0, 1).map(p), Y: ys.slice(0, 1).map(p) };
   else roles = { Category: gs.slice(0, 1).map(p), Series: gs.slice(1).map(p), Y: ys.slice(0, 2).map(p) };
   return { id: 'qna', type: gs.length || kind === 'tableEx' ? kind : 'card', x: 0, y: 0, w: 0, h: 0, z: 0, hidden: false, roles, sort, filters, objects: {}, container: {} } as Visual;
+}
+
+/** Generate answerable examples from visible report fields only. Do not
+ * include private dictionary entries, hidden pages, or tooltip-only fields. */
+export function suggestedQuestions(model:PbixModel,pages:{hidden:boolean;kind:string;visuals:Visual[]}[]) {
+  const groups=new Set<string>(), values=new Set<string>(), candidates=new Set<string>();
+  const blocked=(name:string)=>/^(?:https?:|data:)|[\r\n]/i.test(name)||name.length>80;
+  for(const page of pages){
+    if(page.hidden||page.kind==='tooltip')continue;
+    for(const v of page.visuals){
+      if(v.hidden)continue;
+      const labels=['Category','Rows','Group','Values','ExplainBy'].flatMap(r=>v.roles[r]??[]);
+      const measures=['Y','Values','Data','Analyze','Indicator','Value'].flatMap(r=>v.roles[r]??[]);
+      const cats=labels.flatMap(({field})=>{
+        if(field.kind!=='column'||blocked(field.name))return [];
+        const col=model.tables.find(t=>t.name===field.table&&!t.hidden)?.columns.find(c=>c.name===field.name&&!c.hidden);
+        return col && (col.type==='string'||col.type==='dateTime')&&!/url/i.test(col.category??'')?[field.name.trim()]:[];
+      });
+      const data=measures.flatMap(({field})=>field.kind==='measure'&&!blocked(field.name)&&model.measures.some(m=>m.name===field.name&&!m.hidden)?[field.name.trim()]:[]);
+      for(const cat of cats)if(cat)groups.add(cat);
+      for(const value of data)if(value)values.add(value);
+      if(cats[0]&&data[0])candidates.add(data[0]+' by '+cats[0]);
+    }
+  }
+  for(const value of [...values].slice(0,5))for(const cat of [...groups].slice(0,4))candidates.add(value+' by '+cat);
+  const suggestions:string[]=[];
+  for(const text of [...candidates].slice(0,18)){
+    const result=askModel(model,text);
+    if(result?.roles.Category?.length && result.roles.Y?.length)suggestions.push(text);
+    if(suggestions.length===9)break;
+  }
+  return suggestions;
 }

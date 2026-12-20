@@ -11,7 +11,7 @@ import { formatBytes, getShellStrings, type Language } from './i18n'
 
 declare global {
   interface Window {
-    __PBIX_EXPORT__?: { name: string; language: Language; state?: string; offline?: boolean; light?: boolean }
+    __PBIX_EXPORT__?: { name: string; language: Language; state?: string; images?: [string,string][]; offline?: boolean; light?: boolean }
   }
 }
 
@@ -28,7 +28,7 @@ function loadEmbeddedReport(): OpenedFile | null {
       for (let index = 0; index < binary.length; index++) bytes[offset++] = binary.charCodeAt(index)
     }
     document.getElementById('pbix-report-data')?.remove()
-    return { bytes, name, size: bytes.length }
+    return { bytes, name, size: bytes.length, embeddedImages:new Map(window.__PBIX_EXPORT__?.images??[]) }
   } catch {
     return null
   }
