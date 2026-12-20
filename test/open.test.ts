@@ -7,7 +7,7 @@ import { Binding } from '../src/bind.js';
 import { Need, Remote } from '../src/remote.js';
 import { tableCsv, tableRows } from '../src/rows.js';
 
-const F = '/Users/nicolasclaverie/dev/pbix-corpus/AdventureWorks Sales.pbix';
+const F = (process.env.PBIX_SAMPLES || 'samples') + '/adventure-works.pbix';
 
 /** worker.ts run in this thread, behind a fake Worker. */
 async function fakeWorker(): Promise<() => Worker> {
@@ -20,12 +20,13 @@ async function fakeWorker(): Promise<() => Worker> {
 }
 
 describe.skipIf(!existsSync(F))('opening in a worker', () => {
-  const bytes = new Uint8Array(readFileSync(F));
+  const bytes = () => new Uint8Array(readFileSync(F));
   it('posts something that survives a structured clone', () => {
-    expect('file' in structuredClone(packFile(bytes).msg)).toBe(true);
+    expect('file' in structuredClone(packFile(bytes()).msg)).toBe(true);
   });
   it('gives back the same tables, numbers and visual data', async () => {
-    const { file: got, worker } = await openFile(bytes, await fakeWorker()), ref = readPbix(bytes);
+    const input = bytes();
+    const { file: got, worker } = await openFile(input, await fakeWorker()), ref = readPbix(input);
     const dt = (m: typeof got) => m.model!.tables.find(t => t.name === 'Date')!.columns.find(c => c.type === 'dateTime')!.data().dict.slice(0, 3).map(String);
     expect(dt(got)).toEqual(dt(ref));
     // Each visual of the first page, worked out in the worker and here.

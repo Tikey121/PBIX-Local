@@ -1,5 +1,5 @@
 import { Ctx, DateTime, DaxError, compare, type Value } from 'daxlang';
-import { Binding, pickKey, type ColumnRef, type Data, type Picks } from './bind.js';
+import { Binding, filterParts, pickKey, type ColumnRef, type Data, type Picks } from './bind.js';
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type RefLine, type ChartData, type Dot, type Series } from './charts.js';
 import { type PbixFile } from './file.js';
 import { openFile } from './open.js';
@@ -16,6 +16,7 @@ import { tableCsv, tableRows, tableSizes } from './rows.js';
 import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
+import { tableXlsx, type XlsxFilter } from './xlsx.js';
 
 export interface PbixViewOptions {
   language?: string;
@@ -63,7 +64,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
   const root = h('div', { class: 'pv-root' });
   container.append(root);
   root.append(h('p', { class: 'pv-msg', role: 'status' }, s.opening));
-  const view = new View(root, s, options);
+  const view = new View(root, s, options, input.filename ?? '');
   // Touch has no hover: a tap shows what a mouse would read in the chart's tooltip.
   const bubble = h('div', { class: 'pv-touchtip', role: 'status', hidden: true });
   container.append(bubble);
@@ -104,6 +105,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
 }
 
 interface CellRules { by: Map<string, Json>; extra: { key: string; expression: string }[] }
+interface VisualFilters { filters: XlsxFilter[]; picks: Picks; missed: number }
 
 class View {
   private file!: PbixFile;
@@ -149,7 +151,7 @@ class View {
   private frames: (() => void)[] = [];
   private typed = new Map<string, string>();
   private missedNote = h('p');
-  constructor(private readonly root: HTMLElement, private readonly s: Strings, private readonly o: PbixViewOptions) {}
+  constructor(private readonly root: HTMLElement, private readonly s: Strings, private readonly o: PbixViewOptions, private readonly sourceName: string) {}
 
   destroy() { this.remote?.destroy(); for (const f of this.frames.splice(0)) f(); this.alive = false; this.observer?.disconnect(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
 
@@ -735,7 +737,12 @@ class View {
       for (const [k, from] of this.pickFrom) if (from === v.id) picks.delete(k);
       // A slicer lists its values whatever it has chosen itself.
       const saved = this.saved(p).filter(f => { const r = this.binding!.columnOf(f.field); return !(ref && r && pickKey(r) === pickKey(ref)); });
-      const filters = [...this.reportFilters(), ...this.pageFilters(p), ...saved, ...v.filters];
+      const scoped = [
+        ...this.reportFilters().map(filter => ({ scope: this.s.exportReportFilters, filter })),
+        ...[...this.pageFilters(p), ...saved].map(filter => ({ scope: this.s.exportPageFilters, filter })),
+        ...v.filters.map(filter => ({ scope: this.s.exportVisualFilters, filter })),
+      ];
+      const filters = scoped.map(x => x.filter);
       const { ctx, after, missed } = this.binding.context(filters, picks);
       // A title a measure works out, in the visual's own filters.
       const head = box.parentElement?.querySelector(':scope > .pv-title'), te = v.titleExpr && this.binding.expressionOf(v.titleExpr);
@@ -746,13 +753,13 @@ class View {
       if (AXIS[v.type] && others.length) {
         const rest: Picks = new Map([...picks].filter(([k]) => !others.includes(k)));
         this.hl = ctx;
-        const base = this.binding.context(filters, rest).ctx;
-        const r = this.render(this.withParams(v, base), box, w, ht, base, after, redraw, p);
+        const base = this.binding.context(filters, rest);
+        const r = this.render(this.withParams(v, base.ctx), box, w, ht, base.ctx, after, redraw, p, { filters: scoped, picks: rest, missed: base.missed });
         this.hl = undefined;
         if (missed + r.missed) this.missedNote.hidden = false;
         return;
       }
-      const r = this.render(/slicer/i.test(v.type) ? v : this.withParams(v, ctx), box, w, ht, ctx, after, redraw, p);
+      const r = this.render(/slicer/i.test(v.type) ? v : this.withParams(v, ctx), box, w, ht, ctx, after, redraw, p, { filters: scoped, picks, missed });
       // Said once for the page, not on every visual.
       if (missed + r.missed) this.missedNote.hidden = false;
       if (r.cut) note = this.s.cut;
@@ -930,7 +937,7 @@ class View {
   }
 
   /** Q&A: the saved question, or one typed here, answered from the names of fields. */
-  private qna(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, page: Page) {
+  private qna(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, page: Page, applied: VisualFilters) {
     const saved = lit(v.objects?.hiddenProperties?.[0]?.properties?.savedUtterance) ?? lit(v.objects?.general?.[0]?.properties?.question);
     const out = h('div', { class: 'pv-qnaout' });
     const input = h('input', { type: 'search', class: 'pv-select pv-qna', value: typeof saved === 'string' ? saved : '', placeholder: this.s.qnaHint, 'aria-label': this.s.qnaHint }) as HTMLInputElement;
@@ -942,8 +949,11 @@ class View {
       if (!asked) { out.append(h('p', { class: 'pv-small' }, this.s.qnaNone)); return; }
       try {
         // Values named in the question ("in Midwest") filter the answer.
-        const c = asked.filters.length ? this.binding!.context(asked.filters, new Map(), ctx) : { ctx, after: [] };
-        this.render(asked, out, w, Math.max(60, ht - 44), c.ctx, [...after, ...c.after], redraw, page);
+        const c = asked.filters.length ? this.binding!.context(asked.filters, new Map(), ctx) : { ctx, after: [], missed: 0 };
+        this.render(asked, out, w, Math.max(60, ht - 44), c.ctx, [...after, ...c.after], redraw, page, {
+          filters: [...applied.filters, ...asked.filters.map(filter => ({ scope: this.s.exportVisualFilters, filter }))],
+          picks: applied.picks, missed: applied.missed + c.missed,
+        });
       } catch (e) { passOn(e); out.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); }
     });
     input.addEventListener('keydown', e => { if (e.key === 'Enter') answer(); });
@@ -1080,7 +1090,7 @@ class View {
 
   private colors(): string[] { return this.file.report!.theme.length ? this.file.report!.theme : PALETTE; }
 
-  private render(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, page: Page): { missed: number; cut: boolean } {
+  private render(v: Visual, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, page: Page, applied: VisualFilters): { missed: number; cut: boolean } {
     const b = this.binding!, done = (d: { missed: number; truncated: boolean }) => ({ missed: d.missed, cut: d.truncated });
     const col = this.colors();
     const failed = (d: Data) => { const e = d.measures.find(m => m.error)?.error; if (e) box.append(h('p', { class: 'pv-small pv-warn' }, fill(this.s.formulaFailed, { why: e }))); return !!e && d.measures.every(m => m.error); };
@@ -1148,7 +1158,8 @@ class View {
         this.sortRows(v, d);
         const refOf = (label: string) => proj.find(x => x.label === label)?.ref ?? '';
         const heads = [...d.groups, ...d.measures].map(x => refOf(x.label));
-        box.append(this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => heads.indexOf(ref)), refOf));
+        const button = h('button', { type: 'button', class: 'pv-btn pv-xlsx', title: this.s.exportExcelTitle, 'aria-label': this.s.exportExcelTitle, onclick: () => void this.exportTableXlsx(v, page, ctx, after, applied, button) }, 'Excel');
+        box.append(h('div', { class: 'pv-tabletools' }, button), this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => heads.indexOf(ref)), refOf));
         return done(d);
       }
       case 'pivotTable': return this.matrix(v, box, ctx, after);
@@ -1192,7 +1203,7 @@ class View {
     if (MAPS.test(v.type) || (v.roles.latitude && v.roles.longitude)) { const r = this.mapVisual(v, box, w, ht, ctx, after, redraw); if (r) return r; }
     const pkg = this.file.report!.custom.get(v.type);
     if (pkg) return this.customVisual(v, pkg, box, w, ht, ctx, after, redraw);
-    if (v.type === 'qnaVisual') return this.qna(v, box, w, ht, ctx, after, redraw, page);
+    if (v.type === 'qnaVisual') return this.qna(v, box, w, ht, ctx, after, redraw, page, applied);
     if (v.type === 'aiNarratives') return this.narrative(page, box, ctx);
     if (v.type === 'keyDriversVisual') return this.influencers(v, box, ctx);
     if (v.type === 'decompositionTreeVisual') return this.decomposition(v, box, ctx, after);
@@ -1200,7 +1211,8 @@ class View {
       const d = b.data(v, ['Category'], ['Y'], ctx, after, { levels: 1, max: 500 });
       if (failed(d)) return done(d);
       if (!d.rows.length) return this.empty(box, d);
-      if (d.groups.length) this.sortRows(v, d, true);
+      // Waterfall steps accumulate in category order (for example, Jan–Dec), not by delta size.
+      if (d.groups.length) this.sortRows(v, d);
       const k = d.groups.length;
       box.append(waterfall(d.rows.map(r => (k ? show(r[0], d.groups[0].format) || '(blank)' : d.measures[0].label)), d.rows.map(r => toNum(r[k]) ?? 0), w, ht, this.s.total, d.measures[0]?.format));
       return done(d);
@@ -1729,11 +1741,60 @@ class View {
     else void draw();
   }
 
+  /** Export every row under this visual's current context, not just the 500 rows drawn on screen. */
+  private async exportTableXlsx(v: Visual, page: Page, ctx: Ctx, after: Filter[], applied: VisualFilters, button: HTMLButtonElement) {
+    const b = this.binding;
+    if (!b || button.disabled) return;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    button.textContent = this.s.exportPreparing;
+    button.parentElement?.querySelector('.pv-export-error')?.remove();
+    try {
+      if (applied.missed) throw new Error(this.s.exportIncomplete);
+      // Use the same snapshot as the visible table, even if the user changes a slicer mid-export.
+      const filters = applied.filters.flatMap(({ scope, filter }) =>
+        filter.where.length ? filterParts(filter).map(part => ({ scope, filter: part })) : []);
+      const picks = [...applied.picks].map(([key, values]) => {
+        const [table, column] = key.split('\u0001');
+        return `${table}[${column}] IN [${values.map(x => show(x)).join(', ')}]`;
+      });
+      const proj = Object.values(v.roles).flat(), rules = this.cellRules(v);
+      const d = await this.away(() => b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 1_000_000, extra: rules.extra }));
+      if (d.missed || (after.length && d.truncated)) throw new Error(this.s.exportIncomplete);
+      const error = d.measures.find(m => m.error)?.error;
+      if (error) throw new Error(fill(this.s.formulaFailed, { why: error }));
+      this.sortRows(v, d);
+      const refOf = (label: string) => proj.find(x => x.label === label)?.ref ?? '';
+      const heads = [...d.groups, ...d.measures].map(x => refOf(x.label));
+      const visual = v.title || this.s.exportDataSheet;
+      const blob = await tableXlsx({
+        data: d, order: proj.map(x => x.label), refOf,
+        formatOf: (measure, row) => this.fmtOf(d, measure, row),
+        paint: this.painter(rules, d, d.extra, ref => heads.indexOf(ref)),
+        metadata: { source: this.sourceName, page: page.title, visual, filters, picks, truncated: d.truncated },
+        strings: this.s,
+      });
+      this.download(`${page.title} - ${visual}`.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx', blob);
+    } catch (e) {
+      const message = fill(this.s.exportFailed, { why: (e as Error).message });
+      button.parentElement?.append(h('span', { class: 'pv-small pv-warn pv-export-error', role: 'alert' }, message));
+    } finally {
+      if (this.alive) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        button.textContent = 'Excel';
+      }
+    }
+  }
+
   private async exportCsv(t: PbixTable) {
     const b = this.binding;
     let text: string;
     try { text = b ? await this.away(() => b.off('csv', [t.name], () => tableCsv(b.engine.model, t.name))) : tableCsv(this.file.model!, t.name); } catch (e) { this.body.prepend(h('p', { class: 'pv-msg pv-warn' }, (e as Error).message)); return; }
-    const blob = new Blob([text], { type: 'text/csv' }), name = `${t.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`;
+    this.download(`${t.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`, new Blob([text], { type: 'text/csv' }));
+  }
+
+  private download(name: string, blob: Blob) {
     if (this.o.onExport) { this.o.onExport(name, blob); return; }
     const url = URL.createObjectURL(blob);
     h('a', { href: url, download: name }).click();

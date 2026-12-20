@@ -1,0 +1,74 @@
+import { useCallback, useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { FileBarChart, PackageCheck, X } from 'lucide-react'
+import InlinePbixWorker from 'pbixview/worker?worker&inline'
+import './index.css'
+import './App.css'
+import { EngineView, type OpenedFile } from './EngineView'
+import { LanguageSwitcher } from './LanguageSwitcher'
+import { formatBytes, getShellStrings, type Language } from './i18n'
+
+declare global {
+  interface Window {
+    __PBIX_EXPORT__?: { name: string; language: Language }
+  }
+}
+
+function loadEmbeddedReport(): OpenedFile | null {
+  const encoded = document.getElementById('pbix-report-data')?.textContent
+  const name = window.__PBIX_EXPORT__?.name
+  if (!encoded || !name || encoded.startsWith('%%PBIX_')) return null
+  try {
+    const binary = atob(encoded.trim())
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+    return { bytes, name, size: bytes.length }
+  } catch {
+    return null
+  }
+}
+
+export function ExportViewer() {
+  const [opened] = useState<OpenedFile | null>(loadEmbeddedReport)
+  const [language, setLanguage] = useState<Language>(window.__PBIX_EXPORT__?.language === 'en' ? 'en' : 'ru')
+  const [notice, setNotice] = useState('')
+  const t = getShellStrings(language)
+  const workerFactory = useCallback(() => new InlinePbixWorker(), [])
+
+  useEffect(() => {
+    document.documentElement.lang = language
+    document.title = opened ? `${opened.name} — PBIX Local` : 'PBIX Local'
+  }, [language, opened])
+
+  return (
+    <main className="app-shell is-open">
+      <header className="topbar">
+        <div className="brand brand-static">
+          <span className="brand-mark" aria-hidden="true"><FileBarChart size={22} strokeWidth={1.8} /></span>
+          <span className="brand-name">PBIX <strong>LOCAL</strong></span>
+        </div>
+        {opened && (
+          <div className="file-summary" title={opened.name}>
+            <span className="file-summary-name">{opened.name}</span>
+            <span className="file-summary-size">{formatBytes(opened.size, language)}</span>
+          </div>
+        )}
+        <div className="topbar-actions">
+          <span className="standalone-badge"><PackageCheck size={15} /> {t.standalone}</span>
+          <LanguageSwitcher language={language} label={t.language} onChange={setLanguage} />
+        </div>
+      </header>
+
+      {(notice || !opened) && (
+        <div className="notice" role="alert">
+          <span>{notice || t.payloadMissing}</span>
+          {notice && <button type="button" onClick={() => setNotice('')} aria-label={t.dismissNotice}><X size={17} /></button>}
+        </div>
+      )}
+
+      {opened && <EngineView opened={opened} language={language} workerFactory={workerFactory} />}
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<ExportViewer />)

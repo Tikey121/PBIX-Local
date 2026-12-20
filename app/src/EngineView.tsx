@@ -1,0 +1,116 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPbixView, type PbixViewHandle } from 'pbixview'
+import { Fullscreen, LockKeyhole, X } from 'lucide-react'
+import { getShellStrings, RU, type Language } from './i18n'
+
+export type OpenedFile = {
+  bytes: Uint8Array
+  name: string
+  size: number
+}
+
+type OnlinePrompt = {
+  what: 'link' | 'images' | 'places'
+  hosts: string[]
+  sizeMb?: number
+}
+
+type EngineViewProps = {
+  opened: OpenedFile
+  language: Language
+  workerFactory: () => Worker
+}
+
+export function EngineView({ opened, language, workerFactory }: EngineViewProps) {
+  const [onlinePrompt, setOnlinePrompt] = useState<OnlinePrompt | null>(null)
+  const viewerRef = useRef<HTMLDivElement>(null)
+  const sectionRef = useRef<HTMLElement>(null)
+  const handleRef = useRef<PbixViewHandle | null>(null)
+  const promptResolver = useRef<((allow: boolean) => void) | null>(null)
+  const t = getShellStrings(language)
+
+  useEffect(() => {
+    if (!viewerRef.current) return
+    const container = viewerRef.current
+    const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
+      language,
+      ...(language === 'ru' ? { i18n: RU } : {}),
+      worker: workerFactory,
+      allowOnline: (what, hosts, sizeMb) => new Promise<boolean>((resolve) => {
+        promptResolver.current?.(false)
+        promptResolver.current = resolve
+        setOnlinePrompt({ what, hosts, sizeMb })
+      }),
+      onFullscreen: () => {
+        if (document.fullscreenElement) void document.exitFullscreen()
+        else void sectionRef.current?.requestFullscreen()
+      },
+    })
+    handleRef.current = handle
+    return () => {
+      promptResolver.current?.(false)
+      promptResolver.current = null
+      handle.destroy()
+      handleRef.current = null
+      container.replaceChildren()
+    }
+  }, [opened, language, workerFactory])
+
+  useEffect(() => {
+    const syncFullscreen = () => handleRef.current?.setReadingMode(Boolean(document.fullscreenElement))
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen)
+  }, [])
+
+  const resolvePrompt = (allow: boolean) => {
+    promptResolver.current?.(allow)
+    promptResolver.current = null
+    setOnlinePrompt(null)
+  }
+
+  useEffect(() => {
+    if (!onlinePrompt) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') resolvePrompt(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [onlinePrompt])
+
+  const placesDescription = `${t.placesText}${onlinePrompt?.sizeMb ? `, ${t.placesSize} ${onlinePrompt.sizeMb} ${language === 'ru' ? 'МБ' : 'MB'}` : ''}. ${t.placesTextEnd}`
+
+  return (
+    <>
+      <section ref={sectionRef} className="viewer-shell" aria-label={`${t.viewerLabel} ${opened.name}`}>
+        <div className="viewer-local-badge"><span aria-hidden="true" /> {t.localProcessing}</div>
+        <div ref={viewerRef} className="pbix-viewer" />
+      </section>
+
+      {onlinePrompt && (
+        <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) resolvePrompt(false) }}>
+          <section className="online-dialog" role="alertdialog" aria-modal="true" aria-labelledby="online-title" aria-describedby="online-description">
+            <button className="dialog-close" type="button" onClick={() => resolvePrompt(false)} aria-label={t.declineClose}><X size={19} /></button>
+            <span className="dialog-icon" aria-hidden="true">
+              {onlinePrompt.what === 'places' ? <Fullscreen size={24} /> : <LockKeyhole size={24} />}
+            </span>
+            <h2 id="online-title">
+              {onlinePrompt.what === 'link' ? t.linkTitle : onlinePrompt.what === 'places' ? t.placesTitle : t.imagesTitle}
+            </h2>
+            <p id="online-description">
+              {onlinePrompt.what === 'link' && t.linkText}
+              {onlinePrompt.what === 'images' && t.imagesText}
+              {onlinePrompt.what === 'places' && placesDescription}
+            </p>
+            <div className="dialog-hosts">{onlinePrompt.hosts.join(', ')}</div>
+            <div className="dialog-actions">
+              <button className="button button-secondary" type="button" onClick={() => resolvePrompt(false)}>{t.cancel}</button>
+              <button className="button button-primary" type="button" onClick={() => resolvePrompt(true)} autoFocus>
+                {onlinePrompt.what === 'link' ? t.openLink : t.allowDownload}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  )
+}

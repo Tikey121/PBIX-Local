@@ -145,14 +145,14 @@ export class Binding {
       const [table, column] = k.split('\u0001');
       try { ctx = this.engine.context([{ table, column, values }], ctx); } catch { missed++; }
     }
-    for (const given of filters) {
+    for (const given of filters.flatMap(filterParts)) {
       if (!given.where.length) continue;
       // The condition may test another column than the one shown, such as the key behind a name.
       const named = columnsIn(given.where.map(w => w.Condition)), real = named.map(x => fieldOf(x, given.from));
       if (new Set(real.map(x => JSON.stringify(this.columnOf(x)))).size > 1) { missed++; continue; }
       const f = real[0] && this.columnOf(real[0]) ? { ...given, field: real[0] } : given;
       const ref = this.columnOf(f.field);
-      if (!ref) { if (f.field.kind === 'measure' || f.field.kind === 'agg') after.push(f); else missed++; continue; }
+      if (!ref) { if (this.expressionOf(f.field)) after.push(f); else missed++; continue; }
       const c = this.col(ref);
       if (!c) { missed++; continue; }
       try {
@@ -169,11 +169,12 @@ export class Binding {
   /** "Top 10 products by sales". */
   private top(f: Filter, ctx: Ctx): ((v: Value) => boolean)[] | null {
     const sub = f.sub;
-    if (f.type !== 'TopN' || !sub) return null;
+    if (f.type !== 'TopN') return null;
+    if (!sub) throw new DaxError('unknown TopN filter');
     const ref = this.columnOf(f.field)!, expr = this.expressionOf(sub.by);
     if (!expr) throw new DaxError('unknown order');
     const r = this.engine.query([ref], [{ name: 'x', expression: expr }], ctx);
-    if (r.errors[0]) throw new DaxError(r.errors[0]);
+    if (r.errors[0] || r.truncated) throw new DaxError(r.errors[0] || 'incomplete TopN');
     r.rows.sort((x, y) => compare(x[1], y[1]) * (sub.desc ? -1 : 1));
     const last = r.rows[sub.n - 1]?.[1];
     const keep = new Set(r.rows.filter((x, i) => i < sub.n || compare(x[1], last) === 0).map(x => keyText(x[0])));
@@ -196,6 +197,7 @@ export class Binding {
     if (c.Comparison) {
       const w = value(c.Comparison.Right), k = c.Comparison.ComparisonKind;
       if (k === 0) return v => same(v, w);
+      if (![1, 2, 3, 4].includes(k)) throw new DaxError('unknown comparison');
       return v => {
         if (v === null && typeof w !== 'number') return false;
         const x = compare(v ?? 0, w);
@@ -278,6 +280,7 @@ export class Binding {
     for (const r of roles) for (const p of v.roles[r] ?? []) if (p.field.kind === 'calc') calcs.push({ label: p.label, expression: p.field.expression });
     let missed = 0;
     const extra = after.map(f => ({ f, expression: this.expressionOf(f.field) })).filter(x => x.expression);
+    missed += after.length - extra.length;
     // Measures whose format is worked out row by row also bring their format along.
     const more: { key: string; expression: string; formatOf?: string }[] = [...(opts.extra ?? [])];
     measures.forEach((m, i) => { const name = this.dynamicFormat(exprs[i]!.expression); if (name) more.push({ key: `fmt:${i}`, expression: exprs[i]!.expression, formatOf: name }); });
@@ -304,6 +307,25 @@ export class Binding {
     const bad = more.map((_, i) => !!res.errors[measures.length + extra.length + i]);
     return { groups, measures, rows: rows.map(r => more.length ? [...r.slice(0, w), ...more.map((_, i) => bad[i] ? null : r[w + extra.length + i])] : r.slice(0, w)), truncated: res.truncated, missed, extra: at };
   }
+}
+
+/** Split only conjunctive predicates. A multi-column OR, NOT or tuple must stay
+ * intact so context() can flag it as unsupported instead of narrowing it. */
+export function filterParts(filter: Filter): Filter[] {
+  if (filter.type === 'TopN' || filter.sub || !filter.where.length) return [filter];
+  const parts: Filter[] = [];
+  function visit(condition: Json) {
+    if (condition?.And) {
+      visit(condition.And.Left);
+      visit(condition.And.Right);
+      return;
+    }
+    const fields = columnsIn(condition).map(x => fieldOf(x, filter.from));
+    const field = fields[0] ?? filter.field;
+    parts.push({ ...filter, field, where: [{ Condition: condition }] });
+  }
+  for (const w of filter.where) visit(w.Condition);
+  return parts;
 }
 
 /** The columns a condition tests, wherever they are in it. */

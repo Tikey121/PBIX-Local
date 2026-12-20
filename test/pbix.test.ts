@@ -8,7 +8,7 @@ import { readPbix } from '../src/file.js';
 import { readMashup, splitSection } from '../src/mashup.js';
 import { literal } from '../src/report.js';
 
-const DIRS = ['/Users/nicolasclaverie/dev/pbix-corpus/', '/Users/nicolasclaverie/dev/pbix-ref/pbixray/data/'];
+const DIRS = [(process.env.PBIX_SAMPLES || 'samples') + '/', (process.env.PBIX_REFERENCE || 'samples/reference') + '/'];
 const files = DIRS.filter(existsSync).flatMap(d => readdirSync(d).filter(f => f.endsWith('.pbix')).map(f => d + f));
 const find = (n: string) => files.find(f => f.endsWith(n))!;
 
@@ -47,7 +47,7 @@ describe.skipIf(!files.length)('samples', () => {
     expect(p.modelError).toBeUndefined();
     for (const t of p.model?.tables ?? []) for (const c of t.columns) expect(c.data().codes.length).toBe(t.rows);
   });
-  it('matches the CSV export of a sample, cell by cell', () => {
+  it.skipIf(!find('work.pbix') || !existsSync(DIRS[1] + 'work/'))('matches the CSV export of a sample, cell by cell', () => {
     const dir = `${DIRS[1]}work/`, m = readPbix(readFileSync(find('work.pbix'))).model!;
     let n = 0;
     for (const f of readdirSync(dir).filter(x => x.endsWith('.csv'))) {
@@ -65,12 +65,12 @@ describe.skipIf(!files.length)('samples', () => {
     }
     expect(n).toBeGreaterThan(2.6e6);
   });
-  it('filters by the column a condition tests', () => {
+  it.skipIf(!find('old-Customer-Profitability-Sample-PBIX.pbix'))('filters by the column a condition tests', () => {
     const p = readPbix(readFileSync(find('old-Customer-Profitability-Sample-PBIX.pbix'))), b = new Binding(p.model!);
     const f = p.report!.pages.flatMap(x => x.filters).find(x => x.field.kind === 'column' && x.field.name === 'Name' && JSON.stringify(x.where).includes('"ID"'));
     if (f) expect(b.context([f], new Map()).missed).toBe(0);
   });
-  it('fails cleanly on damaged files', () => {
+  it.skipIf(!find('abc.pbix') || !find('Revenue Opportunities.pbix') || !find('old-schema17-DataTable.pbix'))('fails cleanly on damaged files', () => {
     let seed = 7;
     const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
     for (const f of [find('abc.pbix'), find('Revenue Opportunities.pbix'), find('old-schema17-DataTable.pbix')]) {

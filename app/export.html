@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="%%PBIX_LANGUAGE%%" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Автономный интерактивный отчёт Power BI" />
+    <title>PBIX Local — интерактивный отчёт</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      window.__PBIX_EXPORT__ = { name: %%PBIX_NAME%%, language: '%%PBIX_LANGUAGE%%' };
+    </script>
+    <script id="pbix-report-data" type="application/octet-stream">%%PBIX_BASE64%%</script>
+    <script type="module" src="/src/exportViewer.tsx"></script>
+  </body>
+</html>

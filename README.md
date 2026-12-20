@@ -2,6 +2,12 @@
 
 [English](#english) | [Русский](#russian)
 
+**Исходники 1.2.1** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src). Ссылки на скачивание и контрольные суммы ниже относятся к опубликованной версии 1.2.0.
+
+**1.2.1 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src). Downloads and checksums below refer to the published 1.2.0 release.
+
+From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix app ci`, then `npm run build:app` or `npm run dist:win` on Windows. Run `npm test` for the engine tests.
+
 <a id="english"></a>
 ## English
 

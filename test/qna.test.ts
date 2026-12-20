@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { PbixModel } from '../src/model.js';
 import { askModel, termsOf } from '../src/qna.js';
 import { readPbix } from '../src/file.js';
 
@@ -18,9 +19,10 @@ describe('Q&A terms', () => {
   });
 });
 
-const F = '/Users/nicolasclaverie/dev/pbix-corpus/Supply Chain Sample.pbix';
+const F = (process.env.PBIX_SAMPLES || 'samples') + '/supply-chain.pbix';
 describe.skipIf(!existsSync(F))('Q&A questions', () => {
-  const m = readPbix(new Uint8Array(readFileSync(F))).model!;
+  let m: PbixModel;
+  beforeAll(() => { m = readPbix(new Uint8Array(readFileSync(F))).model!; });
   const roles = (q: string) => { const v = askModel(m, q)!; return [v.type, Object.fromEntries(Object.entries(v.roles).filter(([, l]) => l.length).map(([k, l]) => [k, l.map(p => p.label)])), v.filters.map(f => f.type)]; };
   it('reads a measure by a column', () => { expect(roles('% on backorder by region')).toEqual(['clusteredBarChart', { Category: ['Region'], Y: ['% on backorder'] }, []]); });
   it('turns a value into a filter', () => { expect(roles('backorder in Midwest by plant')).toEqual(['clusteredBarChart', { Category: ['Plant'], Y: ['% on backorder'] }, ['Categorical']]); });

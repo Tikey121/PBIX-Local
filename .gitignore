@@ -14,3 +14,15 @@ previous/
 debug-launch.log
 docs/screenshots/*-raw.png
 docs/screenshots/*-print.png
+# Private inputs and generated files
+*.xlsx
+*.csv
+*.log
+*.local
+**/.npm-cache/
+**/test-output/
+app/release*/
+app/dist-export/
+app/src/assets/export-template.html
+app/*-interactive.html
+samples/
