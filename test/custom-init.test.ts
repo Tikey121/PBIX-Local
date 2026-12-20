@@ -16,7 +16,7 @@ it.each([
     calls.push('create');
     return {
       init(options: { element: object }) { calls.push('init'); expect(options.element).toBe(wrapped); },
-      update() { calls.push('update'); },
+      update(options: {viewport:{width:number}}) { expect(options.viewport.width).toBe(455); calls.push('update'); },
     };
   } };
   let send!: (message: unknown) => void;
@@ -26,9 +26,9 @@ it.each([
       __guid: 'sample', jQuery: () => wrapped,
       addEventListener(_: string, listener: typeof send) { send = listener; },
     },
-    document: { getElementById: () => el }, innerWidth: 300, innerHeight: 200,
+    document: { getElementById: () => el }, innerWidth: 0, innerHeight: 200,
     parent: { postMessage({ pv }: { pv: string }) { expect(pv).not.toBe('error'); } },
   });
-  send({ data: { pv: 'data', dataView: {} } });
+  send({ data: { pv: 'data', dataView: {}, viewport:{width:455,height:300} } });
   expect(calls).toEqual(expected);
 });

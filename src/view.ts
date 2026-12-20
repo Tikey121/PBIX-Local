@@ -1312,7 +1312,7 @@ class View {
     const blocked = new Set<string>();
     const listen = (e: MessageEvent) => {
       if (e.source !== frame.contentWindow || !e.data?.pv) return;
-      if (e.data.pv === 'ready') frame.contentWindow!.postMessage({ pv: 'data', dataView: view }, '*');
+      if (e.data.pv === 'ready') frame.contentWindow!.postMessage({ pv: 'data', dataView: view, viewport: { width:w, height:ht } }, '*');
       else if (e.data.pv === 'ok') settled = true;
       else if (e.data.pv === 'error' && !settled) { settled = true; console.warn(`Custom visual ${p.name}: ${e.data.message}`); window.removeEventListener('message', listen); fallback(this.s.customFailed); }
       else if (e.data.pv === 'link') void this.openUrl(String(e.data.url));

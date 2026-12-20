@@ -131,6 +131,8 @@ const BOOT = String.raw`
   window.addEventListener('message', function (e) {
     var d = e.data; if (!d || d.pv !== 'data') return;
     try {
+      // A sandboxed iframe may report zero innerWidth before its first layout.
+      if (d.viewport && d.viewport.width > 0 && d.viewport.height > 0) vp = d.viewport;
       var dv = addGrouped(d.dataView);
       if (!visual) {
         var made = plugins[key].create({ element: el, host: window.__host });
