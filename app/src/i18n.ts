@@ -122,7 +122,8 @@ const shell = {
   ru: {
     language: 'Язык интерфейса',
     brandHome: 'PBIX Local — на начальный экран',
-    localStatus: 'Работает без сервера',
+    offlineOnly: 'Внешние подключения отключены',
+    localStatus: 'Локальная работа',
     localProcessing: 'Локальная обработка',
     close: 'Закрыть',
     closeFile: 'Закрыть файл',
@@ -191,7 +192,8 @@ const shell = {
   en: {
     language: 'Interface language',
     brandHome: 'PBIX Local — back to start',
-    localStatus: 'Runs without a server',
+    offlineOnly: 'External access disabled',
+    localStatus: 'Runs locally',
     localProcessing: 'Processed locally',
     close: 'Close',
     closeFile: 'Close file',

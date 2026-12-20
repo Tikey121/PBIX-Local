@@ -1,3 +1,4 @@
+import { offlineOnly } from './offline'
 import { beginExport } from 'pbixview'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import PbixWorker from 'pbixview/worker?worker'
@@ -168,7 +169,7 @@ function App() {
             <span className="file-summary-size">{formatBytes(opened.size, language)}</span>
           </div>
         ) : (
-          <div className="local-status"><span aria-hidden="true" /> {t.localStatus}</div>
+          <div className="local-status"><span aria-hidden="true" /> {offlineOnly ? t.offlineOnly : t.localStatus}</div>
         )}
 
         <div className="topbar-actions">
@@ -283,7 +284,7 @@ function App() {
           <footer className="welcome-footer">
             <span><LockKeyhole size={14} /> {t.memory}</span>
             <span className="fork-credit">
-              {t.fork} · <a href="https://github.com/Tikey121" target="_blank" rel="noreferrer">{t.source} <ArrowUpRight size={14} /></a>
+              {t.fork} · <a aria-disabled={offlineOnly} onClick={event => { if (offlineOnly) event.preventDefault() }} href="https://github.com/Tikey121" target="_blank" rel="noreferrer">{t.source} <ArrowUpRight size={14} /></a>
             </span>
           </footer>
         </section>

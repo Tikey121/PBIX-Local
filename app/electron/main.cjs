@@ -19,6 +19,7 @@ const mime = {
 
 let server
 let localOrigin
+const offlineOnly = process.env.PBIX_OFFLINE_ONLY === '1' || process.argv.includes('--offline-only')
 
 function startLocalServer() {
   return new Promise((resolve, reject) => {
@@ -78,17 +79,23 @@ async function createWindow() {
       sandbox: true,
     },
   })
+  if (offlineOnly) {
+    window.webContents.session.webRequest.onBeforeRequest(
+      { urls: ['http://*/*','https://*/*','ws://*/*','wss://*/*'] },
+      ({ url }, done) => done({ cancel: new URL(url).origin !== localOrigin }),
+    )
+  }
   window.once('ready-to-show', () => window.show())
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    if (!offlineOnly && /^https?:\/\//i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   window.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith(localOrigin)) return
+    if (new URL(url).origin === localOrigin) return
     event.preventDefault()
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    if (!offlineOnly && /^https?:\/\//i.test(url)) void shell.openExternal(url)
   })
-  await window.loadURL(localOrigin)
+  await window.loadURL(localOrigin + (offlineOnly ? '/?offline=1' : '/'))
 }
 
 app.whenReady().then(createWindow).catch((error) => {

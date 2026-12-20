@@ -10,7 +10,7 @@ import { formatBytes, getShellStrings, type Language } from './i18n'
 
 declare global {
   interface Window {
-    __PBIX_EXPORT__?: { name: string; language: Language; state?: string }
+    __PBIX_EXPORT__?: { name: string; language: Language; state?: string; offline?: boolean }
   }
 }
 

@@ -3,6 +3,8 @@ import { createPbixView, type PbixViewHandle } from 'pbixview'
 import { Fullscreen, LockKeyhole, X } from 'lucide-react'
 import { getShellStrings, RU, type Language } from './i18n'
 
+import { offlineOnly } from './offline'
+
 export type OpenedFile = {
   bytes: Uint8Array
   name: string
@@ -39,7 +41,7 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
       initialState,
       onReady: () => onReady?.(opened),
       worker: workerFactory,
-      allowOnline: (what, hosts, sizeMb) => new Promise<boolean>((resolve) => {
+      allowOnline: (what, hosts, sizeMb) => offlineOnly ? Promise.resolve(false) : new Promise<boolean>((resolve) => {
         promptResolver.current?.(false)
         promptResolver.current = resolve
         setOnlinePrompt({ what, hosts, sizeMb })
@@ -91,7 +93,7 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
   return (
     <>
       <section ref={sectionRef} className="viewer-shell" aria-label={`${t.viewerLabel} ${opened.name}`}>
-        <div className="viewer-local-badge"><span aria-hidden="true" /> {t.localProcessing}</div>
+        <div className="viewer-local-badge"><span aria-hidden="true" /> {offlineOnly ? t.offlineOnly : t.localProcessing}</div>
         <div ref={viewerRef} className="pbix-viewer" />
       </section>
 
