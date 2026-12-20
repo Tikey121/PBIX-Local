@@ -2,9 +2,9 @@
 
 [English](#english) | [Русский](#russian)
 
-**Исходники 2.0.0** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
+**Исходники 2.0.1** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
 
-**2.0.0 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
+**2.0.1 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
 
 From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix app ci`, then `npm run build:app` or `npm run dist:win` on Windows. Run `npm test` for the engine tests.
 
@@ -15,12 +15,14 @@ From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix ap
 
 The idea behind PBIX Local came from strict corporate restrictions on downloading and installing software. A viewer was needed that requires no installation and can save an interactive report as a **local standalone HTML file** — a single file that works without a server or additional components.
 
-![Version 2.0.0-offline](https://img.shields.io/badge/version-2.0.0--offline-d9df45)
+![Version 2.0.1-offline](https://img.shields.io/badge/version-2.0.1--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![MIT license](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- en-release -->
-**2.0.0** improves visual layout, chart and table rendering, calculations, slicers, and Excel controls. The viewer and offline HTML Light were compared directly with Power BI Desktop on 70 pages of 15 reports. [Results and limitations](docs/validation-2.0.0.md) · [Export guide](docs/export-modes.md).
+**2.0.1** adds project-signed Windows executables, signed SHA-256 checksums and a new icon for shortcuts and the taskbar. The handwritten [Tikey121](https://github.com/Tikey121) signature opens the author's GitHub profile in the viewer and newly exported HTML Light files. In offline-only mode, it shows the address for copying.
+
+[Comparison with Power BI Desktop on 70 pages](docs/validation-2.0.0.md) · [Export guide](docs/export-modes.md).
 <!-- end -->
 
 ### Features
@@ -51,24 +53,31 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 
 ### Quick start
 
-1. Open the [2.0.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v2.0.0-offline).
-2. Download `PBIX-Local-2.0.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-2.0.0-portable.exe`.
-3. Run `PBIX-Local-2.0.0-portable.exe`.
+1. Open the [2.0.1-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v2.0.1-offline).
+2. Download `PBIX-Local-2.0.1-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-2.0.1-portable.exe`.
+3. Run `PBIX-Local-2.0.1-portable.exe`.
 4. Click **Open file** or drag a PBIX file into the application window.
 
 For PBIP, choose **Open PBIP folder** or drop a single project folder onto the welcome screen. A `.pbip` file only points to the project resources. Include the `.Report` and local `.SemanticModel` directories, or open a ZIP with the same structure. Try the [Harbor Bakery example](examples/Harbor%20Bakery).
 
-No installation is required. Windows SmartScreen may display a warning because the EXE is not digitally signed. Run the file only after verifying its checksum and only download it from this release.
+No installation is required. **The official EXE uses a self-signed Authenticode certificate** for Tikey121 - PBIX Local with a DigiCert timestamp. Windows does not automatically trust this certificate. [SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) may still warn. Check the file before running it. Do not add the certificate to your trusted roots.
 
 #### SHA-256 verification
 
 In PowerShell, run the following command in the folder containing the downloaded files:
 
 ```powershell
-Get-FileHash .\PBIX-Local-2.0.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
 ```
 
-Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt).
+Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt). For a signed check, place both release assets `SHA256SUMS.txt` and `SHA256SUMS.txt.p7s` next to the downloaded EXE or ZIP. The checksum inside the ZIP covers only the EXE. Obtain [verify-release.ps1](scripts/verify-release.ps1) independently from this repository, check its pinned certificate fingerprint against a trusted copy and run the applicable command in that folder.
+
+```powershell
+./verify-release.ps1 -Path ./PBIX-Local-2.0.1-portable.exe
+./verify-release.ps1 -Path ./PBIX-Local-2.0.1-Offline.zip
+```
+
+Look for `ProjectSignature` with value `Verified`. The verifier checks the detached CMS signature and the file hash offline. It does not launch the EXE or change Windows trust settings.
 
 ### Export
 
@@ -93,7 +102,7 @@ Choose **All** or **Clear** to remove a saved slicer selection. **Clear choices*
 ### Privacy and limitations
 
 - PBIX files are processed on the local device without being uploaded to the cloud.
-- External images, links, and reference data are loaded only after separate permission is granted; an internet connection is required for these resources.
+- External report images, report links and reference data require your permission. The author link opens GitHub only when you select it.
 - DirectQuery, live connection, and files encrypted with a sensitivity label cannot be opened locally.
 - Full compatibility with every custom AppSource visual is not guaranteed.
 - PBIX Local is an independent viewer, not a replacement for Power BI Desktop.
@@ -102,10 +111,10 @@ Choose **All** or **Clear** to remove a saved slicer selection. **Clear choices*
 
 | File | Purpose | Size |
 | --- | --- | ---: |
-| `PBIX-Local-2.0.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.4 MB |
-| `PBIX-Local-2.0.0-portable.exe` | Portable application only | 104.7 MB |
+| `PBIX-Local-2.0.1-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.7 MB |
+| `PBIX-Local-2.0.1-portable.exe` | Portable application only | 105.0 MB |
 
-The release package does not include source code, PBIX files, or test data.
+The release also provides `SHA256SUMS.txt` and its detached signature `SHA256SUMS.txt.p7s`. The ZIP contains no source code, PBIX files or test data.
 
 ### Licence
 
@@ -120,12 +129,14 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 Идея PBIX Local возникла в условиях жёстких корпоративных ограничений на скачивание и установку программного обеспечения. Понадобился просмотрщик, который не требует установки и позволяет сохранить интерактивный отчёт в **локальный автономный HTML** — одним файлом, без сервера и дополнительных компонентов.
 
-![Версия 2.0.0-offline](https://img.shields.io/badge/version-2.0.0--offline-d9df45)
+![Версия 2.0.1-offline](https://img.shields.io/badge/version-2.0.1--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![Лицензия MIT](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- ru-release -->
-**В версии 2.0.0** переработаны масштабирование и оформление, диаграммы, карточки, срезы, матрицы и расчёты. Программа и автономный HTML Light сверены напрямую с Power BI Desktop на 70 страницах 15 отчётов. [Результаты и ограничения](docs/validation-2.0.0.md) · [Инструкция](docs/export-modes.md).
+**В версии 2.0.1** исполняемые файлы и список контрольных сумм подписаны ключом проекта. У ярлыка и окна приложения на панели задач появилась новая иконка. Рукописная подпись [Tikey121](https://github.com/Tikey121) открывает профиль автора в программе и новых файлах HTML Light. В режиме без внешних подключений она показывает адрес для копирования.
+
+[Сравнение 70 страниц с Power BI Desktop](docs/validation-2.0.0.md) · [Инструкция по экспорту](docs/export-modes.md).
 <!-- end -->
 
 ### Возможности
@@ -156,24 +167,24 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 ### Быстрый запуск
 
-1. Откройте [релиз 2.0.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v2.0.0-offline).
-2. Скачайте `PBIX-Local-2.0.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-2.0.0-portable.exe`.
-3. Запустите `PBIX-Local-2.0.0-portable.exe`.
+1. Откройте [релиз 2.0.1-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v2.0.1-offline).
+2. Скачайте `PBIX-Local-2.0.1-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-2.0.1-portable.exe`.
+3. Запустите `PBIX-Local-2.0.1-portable.exe`.
 4. Нажмите **«Открыть файл»** или перетащите PBIX в окно программы.
 
 Для PBIP нажмите **«Открыть папку PBIP»** или перетащите папку одного проекта на стартовый экран. Файл `.pbip` содержит только ссылки. Выберите папку с каталогами `.Report` и локальной модели `.SemanticModel` либо откройте ZIP с той же структурой. Для проверки подойдёт [пример Harbor Bakery](examples/Harbor%20Bakery).
 
-Установка не требуется. Если Windows SmartScreen покажет предупреждение, это связано с отсутствием цифровой подписи у EXE. Запускайте файл только после проверки его контрольной суммы и только из этого релиза.
+Установка не требуется. **EXE подписан самоподписанным сертификатом проекта** Tikey121 - PBIX Local с меткой времени DigiCert. Windows не доверяет этому сертификату автоматически. [SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) может показать предупреждение. Проверьте файл перед запуском. Не устанавливайте сертификат в доверенные корневые.
 
 #### Проверка SHA-256
 
 В PowerShell выполните в папке с загруженными файлами:
 
 ```powershell
-Get-FileHash .\PBIX-Local-2.0.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
 ```
 
-Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt).
+Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt). Для проверки подписи проекта скачайте оба вложения `SHA256SUMS.txt` и `SHA256SUMS.txt.p7s` со страницы выпуска. [Инструкция для EXE и ZIP](docs/windows-release.md).
 
 ### Экспорт
 
@@ -198,7 +209,7 @@ Get-FileHash .\PBIX-Local-2.0.0-portable.exe -Algorithm SHA256
 ### Приватность и ограничения
 
 - PBIX обрабатывается на локальном устройстве, без загрузки в облако.
-- Внешние изображения, ссылки и справочные данные загружаются только после отдельного разрешения; для них нужен интернет.
+- Для внешних изображений, ссылок внутри отчёта и справочных данных требуется отдельное разрешение. Профиль автора открывается только по нажатию.
 - DirectQuery, live connection и файлы, зашифрованные sensitivity label, локально не открываются.
 - Полная совместимость со всеми пользовательскими визуалами AppSource не гарантируется.
 - PBIX Local — независимый просмотрщик, а не замена Power BI Desktop.
@@ -207,10 +218,10 @@ Get-FileHash .\PBIX-Local-2.0.0-portable.exe -Algorithm SHA256
 
 | Файл | Назначение | Размер |
 | --- | --- | ---: |
-| `PBIX-Local-2.0.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,4 МБ |
-| `PBIX-Local-2.0.0-portable.exe` | Только переносимое приложение | 104,7 МБ |
+| `PBIX-Local-2.0.1-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,7 МБ |
+| `PBIX-Local-2.0.1-portable.exe` | Только переносимое приложение | 105,0 МБ |
 
-Исходный код, PBIX-файлы и тестовые данные в этот пакет не входят.
+Также доступны список контрольных сумм `SHA256SUMS.txt` и его подпись `SHA256SUMS.txt.p7s`. Исходный код, PBIX-файлы и тестовые данные в ZIP не входят.
 
 ### Лицензия
 
