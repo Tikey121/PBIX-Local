@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { readPbix } from 'pbixview'
+import { light, inspectLight, screenFile } from './verify-visible.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const viewport = { width: 1440, height: 1000 }
@@ -94,6 +95,25 @@ export async function compareReports(filenames, desktop) {
         await dl.saveAs(output)
         await html.goto(pathToFileURL(output).href)
         await html.locator('.pv-stage > .pv-canvas').waitFor({timeout:45000})
+        const lightFile = path.join(dest, name+'-light.html')
+        await light(app,lightFile)
+        const lightPage = await create(true, errors)
+        try {
+          await inspectLight(lightPage,lightFile)
+          await lightPage.getByRole('button',{name:'EN', exact:true}).click()
+          await lightPage.getByRole('button',{name:'RU', exact:true}).click()
+          if (await lightPage.locator('.calendar-mode button').count()) {
+            await lightPage.locator('.calendar-mode button').click()
+            await lightPage.locator('.calendar-mode').filter({hasText:'Календарь из файла'}).waitFor()
+            await lightPage.locator('.pv-stage .pv-value').first().waitFor()
+          }
+          await shot(lightPage,path.join(dest,name+'-light.png'))
+          const snapshot = await screenFile(lightPage,path.join(dest,name+'-visible.xlsx'))
+          info.light = true
+          info.visibleSheets = snapshot.book.worksheets.length
+        } finally {
+          await lightPage.close()
+        }
         const tabs = app.locator('.pv-page:not(.pv-more)')
         for (let i = 0; i < await tabs.count(); i++) {
           if (await tabs.nth(i).evaluate(b => b.hidden)) continue

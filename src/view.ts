@@ -22,10 +22,13 @@ import { Workbook, cell } from './workbook.js';
 import { tableXlsx, sheetName, color, excelFormat, excelValue, type XlsxFilter } from './xlsx.js';
 
 export interface PbixViewOptions {
+  /** Presentation UI. The full source file is still required for interactive queries. */
+  reportOnly?: boolean;
+  onReportActive?: (active: boolean) => void;
   initialState?: string;
   onCalendar?: (mode: PbixFile['calendar']) => void;
   /** Called only after the viewer has opened a usable file. */
-  onReady?: () => void;
+  onReady?: (hasReport: boolean) => void;
   language?: string;
   i18n?: Partial<Strings>;
   /** Save a CSV. Without it the browser downloads the file. */
@@ -119,7 +122,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
       view.open(file, worker);
       options.onCalendar?.(file.calendar);
       ready = true;
-      if (!file.modelError && !file.reportError) options.onReady?.();
+      if (!file.modelError && !file.reportError) options.onReady?.(!!file.report?.pages.length);
     }).catch(e => { if (!gone) showError(e); });
   }, 30);
   return {
@@ -243,31 +246,38 @@ class View {
     if (b && worker) this.remote = b.remote = new Remote(worker, () => b.engine); else worker?.terminate();
     const tabs: [keyof Strings, () => void][] = [];
     if (file.report?.pages.length) tabs.push(['pages', () => this.showPages()]);
-    if (file.model || file.modelError || file.live) tabs.push(['data', () => this.showData()]);
-    if (file.model) tabs.push(['model', () => this.showFormulas()]);
-    tabs.push(['queries', () => this.showQueries()]);
+    if (!this.o.reportOnly) {
+      if (file.model || file.modelError || file.live) tabs.push(['data', () => this.showData()]);
+      if (file.model) tabs.push(['model', () => this.showFormulas()]);
+      tabs.push(['queries', () => this.showQueries()]);
+    } else if (!tabs.length) {
+      this.translate = () => this.root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, this.s.noReport));
+      this.translate();
+      return;
+    }
     let active = 0;
-    const bar = h('div', { class: 'pv-tabs', role: 'tablist' });
+    const bar = this.o.reportOnly ? null : h('div', { class: 'pv-tabs', role: 'tablist' });
     const go = (i: number) => {
       active = i;
       this.stop();
-      [...bar.children].forEach((b, k) => { b.setAttribute('aria-selected', String(k === i)); (b as HTMLElement).tabIndex = k === i ? 0 : -1; });
+      if (bar) [...bar.children].forEach((b, k) => { b.setAttribute('aria-selected', String(k === i)); (b as HTMLElement).tabIndex = k === i ? 0 : -1; });
       this.body.replaceChildren();
       if (file.reportError) this.body.append(h('p', { class: 'pv-note pv-warn', role: 'alert' }, this.s.layoutUnavailable));
       // Zoom is for the report pages; the other tabs are lists and text.
       this.stage = undefined;
       tabs[i][1]();
+      this.o.onReportActive?.(!!this.stage && !file.modelError && !file.reportError);
       this.zoomBox.hidden = !this.stage;
       // Nothing left to show (no report, no full screen): no bar.
       (this.zoomBox.parentElement as HTMLElement).hidden = !this.stage && !this.fullBtn;
     };
-    tabs.forEach(([label], i) => bar.append(h('button', { type: 'button', role: 'tab', class: 'pv-tab', onclick: () => go(i), onkeydown: (e: KeyboardEvent) => {
+    if (bar) tabs.forEach(([label], i) => bar.append(h('button', { type: 'button', role: 'tab', class: 'pv-tab', onclick: () => go(i), onkeydown: (e: KeyboardEvent) => {
       const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
       if (d) { const k = (i + d + tabs.length) % tabs.length; go(k); (bar.children[k] as HTMLElement).focus(); }
     } }, this.s[label])));
-    this.root.replaceChildren(bar, this.body, this.bottomBar());
+    this.root.replaceChildren(...(bar ? [bar] : []), this.body, this.bottomBar());
     this.translate = () => {
-      tabs.forEach(([key], i) => { bar.children[i].textContent = this.s[key]; });
+      if (bar) tabs.forEach(([key], i) => { bar.children[i].textContent = this.s[key]; });
       this.zoomSlider.title = this.s.zoom;
       this.zoomSlider.setAttribute('aria-label', this.s.zoom);
       if (this.fullBtn) {
@@ -1057,7 +1067,7 @@ class View {
           if (this.allowed.places || await hasPlaces(url)) { void place(); return; }
           holder.append(this.onlineNote(this.s.noPlaces, fill(this.s.placeOnline, { mb: PLACES_MB }), async () => { if (await this.askOnline('places', [new URL(url, location.href).host])) void place(); }));
           const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); holder.append(this.grid(d, [])); } }, this.s.showData);
-          holder.append(open);
+          if (!this.o.reportOnly) holder.append(open);
           return;
         }
         const svg = await drawMap(spots, { w, h: ht, filled: filled && !!geo, colors: this.colors(), geo, onPick: key ? place => { const val = d.rows.find(r => show(r[pi]) === place)?.[pi] ?? null; const now = this.picks.get(key); if (now?.length === 1 && compare(now[0], val) === 0) this.picks.delete(key); else this.picks.set(key, [val]); redraw(); } : undefined });
@@ -1089,7 +1099,7 @@ class View {
     const b = this.binding!, p = readPackage(raw), proj = Object.entries(v.roles).filter(([, l]) => l.length);
     const fallback = (why: string) => {
       box.replaceChildren(h('p', { class: 'pv-small' }, `${p?.name || this.s.custom}: ${why}`));
-      if (proj.length) { const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); const holder = h('div'); box.append(holder); this.offload(holder, () => { try { const d = b.data({ ...v, roles: { Values: proj.flatMap(([, l]) => l) } }, ['Values'], ['Values'], ctx, after, { max: 500 }); holder.append(this.grid(d, [])); } catch (e) { passOn(e); holder.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); } }); } }, this.s.showData); box.append(open); }
+      if (!this.o.reportOnly && proj.length) { const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); const holder = h('div'); box.append(holder); this.offload(holder, () => { try { const d = b.data({ ...v, roles: { Values: proj.flatMap(([, l]) => l) } }, ['Values'], ['Values'], ctx, after, { max: 500 }); holder.append(this.grid(d, [])); } catch (e) { passOn(e); holder.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); } }); } }, this.s.showData); box.append(open); }
     };
     if (!p || !p.js) { fallback(this.s.notShown); return { missed: 0, cut: false }; }
     if (p.r) { fallback(this.s.needsR); return { missed: 0, cut: false }; }
@@ -1386,7 +1396,8 @@ class View {
         const refOf = (label: string) => proj.find(x => x.label === label)?.ref ?? '';
         const heads = [...d.groups, ...d.measures].map(x => refOf(x.label));
         const button = h('button', { type: 'button', class: 'pv-btn pv-xlsx', title: this.s.exportExcelTitle, 'aria-label': this.s.exportExcelTitle, onclick: () => void this.exportTableXlsx(v, page, ctx, after, applied, button) }, 'Excel');
-        box.append(h('div', { class: 'pv-tabletools' }, button), this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => heads.indexOf(ref)), refOf));
+        if (!this.o.reportOnly) box.append(h('div', { class: 'pv-tabletools' }, button));
+        box.append(this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => heads.indexOf(ref)), refOf));
         return done(d);
       }
       case 'pivotTable': return this.matrix(v, box, ctx, after, applied);
@@ -1448,6 +1459,7 @@ class View {
     const seen = new Set<string>(), proj = Object.entries(v.roles).filter(([r]) => r !== 'Tooltips').flatMap(([, l]) => l).filter(p => { const id = JSON.stringify(p.field); if (seen.has(id)) return false; seen.add(id); return true; });
     const map = /map|Map|esri/.test(v.type), name = NAMES[v.type] ?? this.s.custom;
     box.append(h('p', { class: 'pv-small' }, `${name}: ${this.s.notShown}`));
+    if (this.o.reportOnly) return { missed: 0, cut: false };
     if (proj.length && map) {
       // Behind a map there are often other visuals: the table waits to be asked for.
       const open = h('button', { type: 'button', class: 'pv-link', onclick: () => {
@@ -2086,7 +2098,8 @@ class View {
     };
     const button = h('button',{type:'button',class:'pv-btn pv-matrix-export',title:this.s.exportMatrix,onclick:()=>void exportMatrix()},'Excel');
     const tools = h('div',{class:'pv-tabletools'},button);
-    box.append(tools,h('div', { class: 'pv-scroll', tabindex: 0 }, table));
+    if (!this.o.reportOnly) box.append(tools);
+    box.append(h('div', { class: 'pv-scroll', tabindex: 0 }, table));
     return { missed: top.missed, cut: top.truncated };
   }
 

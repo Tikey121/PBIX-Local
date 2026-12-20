@@ -7,6 +7,7 @@ import { preview } from 'vite'
 import ExcelJS from 'exceljs'
 import { unzipSync, zipSync } from 'fflate'
 import { checkBakery, checkOpening, checkStoreState, dropProject } from './verify-state.mjs'
+import { verifyLight, verifyPrivacy } from './verify-visible.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const samples = path.resolve(process.env.PBIX_SAMPLES || path.join(root, '..', 'samples'))
@@ -175,6 +176,8 @@ async function verify() {
     const page = await create(false)
     await page.goto(origin)
     await checkOpening(page)
+    await verifyPrivacy(page, 'app')
+    await verifyLight(page, create)
     await dropProject(page)
     const bakery = path.join(out, 'bakery-interactive.html')
     await confirmHtml(page, 'ru', bakery)

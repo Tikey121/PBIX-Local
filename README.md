@@ -2,9 +2,9 @@
 
 [English](#english) | [Русский](#russian)
 
-**Исходники 1.5.1** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
+**Исходники 1.6.0** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
 
-**1.5.1 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
+**1.6.0 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
 
 From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix app ci`, then `npm run build:app` or `npm run dist:win` on Windows. Run `npm test` for the engine tests.
 
@@ -15,12 +15,12 @@ From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix ap
 
 The idea behind PBIX Local came from strict corporate restrictions on downloading and installing software. A viewer was needed that requires no installation and can save an interactive report as a **local standalone HTML file** — a single file that works without a server or additional components.
 
-![Version 1.5.1-offline](https://img.shields.io/badge/version-1.5.1--offline-d9df45)
+![Version 1.6.0-offline](https://img.shields.io/badge/version-1.6.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![MIT license](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- en-release -->
-**1.5.1** improves page backgrounds, theme selection, chart and matrix formatting, totals, and calculations involving missing keys. Fixes `$NaN` in long currency formats. Supported DAX calendars with `TODAY()` can switch between current and stored dates. [Layout validation on 11 pages across five reports](https://github.com/Tikey121/PBIX-Local/blob/v1.5.1-offline/docs/layout-validation.md).
+**1.6.0** introduces HTML Light and Excel · visible data only. HTML Light keeps reports interactive without the Data, Formulas and Queries tabs. Review the visible cells and chart labels and select which blocks to export. The traditional filtered table export remains available in the full app. [Guide and screenshots](https://github.com/Tikey121/PBIX-Local/blob/v1.6.0-offline/docs/export-modes.md).
 <!-- end -->
 
 ### Features
@@ -51,9 +51,9 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 
 ### Quick start
 
-1. Open the [1.5.1-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.5.1-offline).
-2. Download `PBIX-Local-1.5.1-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.5.1-portable.exe`.
-3. Run `PBIX-Local-1.5.1-portable.exe`.
+1. Open the [1.6.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.6.0-offline).
+2. Download `PBIX-Local-1.6.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.6.0-portable.exe`.
+3. Run `PBIX-Local-1.6.0-portable.exe`.
 4. Click **Open file** or drag a PBIX file into the application window.
 
 For PBIP, choose **Open PBIP folder** or drop a single project folder onto the welcome screen. A `.pbip` file only points to the project resources. Include the `.Report` and local `.SemanticModel` directories, or open a ZIP with the same structure. Try the [Harbor Bakery example](examples/Harbor%20Bakery).
@@ -65,14 +65,18 @@ No installation is required. Windows SmartScreen may display a warning because t
 In PowerShell, run the following command in the folder containing the downloaded files:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.5.1-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.6.0-portable.exe -Algorithm SHA256
 ```
 
 Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt).
 
 ### Export
 
+See the [export guide with screenshots](docs/export-modes.md) for a comparison of the full, Light and Excel modes.
+
 #### Excel
+
+Use **Excel · visible data only** above the report to preview fully visible cells and printed labels on the current page. Scroll to the relevant rows or focus a visual first. Each checked block goes to a separate sheet. Hidden rows, tooltip values, source metadata, original formulas and the full dataset are excluded. Review the preview before sharing. The existing Excel button on a table exports all filtered rows and includes the Filters sheet.
 
 On a standard report table, click **Excel**. The XLSX file contains rows with the current slicers and cross-filters applied, supported number and date formats, supported conditional formatting colours, column widths, frozen headers, and an autofilter. The **Filters** worksheet contains report details and active conditions.
 
@@ -81,6 +85,8 @@ Excel export preserves dynamic cell formats and handles reserved or duplicate wo
 Matrix export includes expanded rows and calculated totals. Collapsed descendants are excluded.
 
 #### Standalone HTML
+
+Choose **HTML Light** to keep the interactive report without the Data, Formulas and Queries tabs. Only the visible-data Excel command is available in Light. **Both HTML modes include the entire original file.** Hiding navigation does not prevent access to the embedded data.
 
 Click **Export HTML** and confirm that you want to save the **complete PBIX dataset**. The HTML includes rows hidden by the current filters. You can save the current view as the starting point. Data is unencrypted. Protect it the same way as the original report.
 
@@ -96,8 +102,8 @@ Click **Export HTML** and confirm that you want to save the **complete PBIX data
 
 | File | Purpose | Size |
 | --- | --- | ---: |
-| `PBIX-Local-1.5.1-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.3 MB |
-| `PBIX-Local-1.5.1-portable.exe` | Portable application only | 104.6 MB |
+| `PBIX-Local-1.6.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.3 MB |
+| `PBIX-Local-1.6.0-portable.exe` | Portable application only | 104.6 MB |
 
 The release package does not include source code, PBIX files, or test data.
 
@@ -114,12 +120,12 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 Идея PBIX Local возникла в условиях жёстких корпоративных ограничений на скачивание и установку программного обеспечения. Понадобился просмотрщик, который не требует установки и позволяет сохранить интерактивный отчёт в **локальный автономный HTML** — одним файлом, без сервера и дополнительных компонентов.
 
-![Версия 1.5.1-offline](https://img.shields.io/badge/version-1.5.1--offline-d9df45)
+![Версия 1.6.0-offline](https://img.shields.io/badge/version-1.6.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![Лицензия MIT](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- ru-release -->
-**1.5.1** улучшает перенос оформления и данных. Добавлены встроенные подложки страниц, активные темы, стили линий, логарифмические шкалы, раскрытие матриц и итоги по столбцам. Исправлены пропадавшие значения при пустых ключах и вывод валюты как `$NaN`. Для поддерживаемых календарей с `TODAY()` можно переключаться между текущей датой и сохранёнными значениями. [Проверка на 11 страницах пяти отчётов](https://github.com/Tikey121/PBIX-Local/blob/v1.5.1-offline/docs/layout-validation.md).
+**1.6.0** добавляет HTML Light и отдельную команду «Excel · только видимые данные». HTML Light сохраняет интерактивность отчёта без вкладок данных, формул и запросов. Экранная выгрузка позволяет выбрать блоки в предпросмотре и записывает только показанные ячейки и подписи. Для обычных таблиц полная выгрузка по-прежнему доступна в приложении. [Инструкция с примерами](https://github.com/Tikey121/PBIX-Local/blob/v1.6.0-offline/docs/export-modes.md).
 <!-- end -->
 
 ### Возможности
@@ -150,9 +156,9 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 ### Быстрый запуск
 
-1. Откройте [релиз 1.5.1-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.5.1-offline).
-2. Скачайте `PBIX-Local-1.5.1-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.5.1-portable.exe`.
-3. Запустите `PBIX-Local-1.5.1-portable.exe`.
+1. Откройте [релиз 1.6.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.6.0-offline).
+2. Скачайте `PBIX-Local-1.6.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.6.0-portable.exe`.
+3. Запустите `PBIX-Local-1.6.0-portable.exe`.
 4. Нажмите **«Открыть файл»** или перетащите PBIX в окно программы.
 
 Для PBIP нажмите **«Открыть папку PBIP»** или перетащите папку одного проекта на стартовый экран. Файл `.pbip` содержит только ссылки. Выберите папку с каталогами `.Report` и локальной модели `.SemanticModel` либо откройте ZIP с той же структурой. Для проверки подойдёт [пример Harbor Bakery](examples/Harbor%20Bakery).
@@ -164,14 +170,18 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 В PowerShell выполните в папке с загруженными файлами:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.5.1-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.6.0-portable.exe -Algorithm SHA256
 ```
 
 Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt).
 
 ### Экспорт
 
+[Сравнение режимов и инструкция со снимками экрана](docs/export-modes.md)
+
 #### Excel
+
+Для передачи части данных нажмите **«Excel · только видимые данные»** над отчётом. Прокрутите таблицу до нужных строк или разверните визуал, проверьте предпросмотр и отметьте нужные блоки. Выгружаются только целиком видимые значения и подписи текущего экрана. Каждый выбранный блок становится отдельным листом. Скрытые строки, исходные формулы, значения из подсказок и служебные листы не добавляются. Кнопка Excel на таблице по-прежнему выгружает все отфильтрованные строки с листом условий.
 
 На обычной таблице отчёта нажмите **Excel**. В XLSX сохраняются строки с учётом текущих срезов и перекрёстных фильтров, поддерживаемые форматы чисел и дат, цвета условного форматирования, ширина столбцов, закреплённые заголовки и автофильтр. Лист **«Фильтры»** содержит сведения об отчёте и активных условиях.
 
@@ -180,6 +190,8 @@ Get-FileHash .\PBIX-Local-1.5.1-portable.exe -Algorithm SHA256
 В Excel попадают раскрытые строки матрицы и вычисленные итоги. Свёрнутые дочерние строки исключаются.
 
 #### Автономный HTML
+
+**HTML Light** сохраняет интерактивный отчёт без вкладок «Данные», «Формулы» и «Запросы». В Light остаётся только экранная выгрузка Excel. **В обоих режимах HTML встроен весь исходный файл.** Скрытие навигации не препятствует извлечению данных.
 
 Нажмите **«Экспорт HTML»** и подтвердите сохранение **полного набора данных PBIX**. HTML включает строки, скрытые текущими фильтрами. Текущий вид можно сохранить как начальный. Данные не шифруются и не обезличиваются. Защищайте его так же, как исходный отчёт.
 
@@ -195,8 +207,8 @@ Get-FileHash .\PBIX-Local-1.5.1-portable.exe -Algorithm SHA256
 
 | Файл | Назначение | Размер |
 | --- | --- | ---: |
-| `PBIX-Local-1.5.1-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,3 МБ |
-| `PBIX-Local-1.5.1-portable.exe` | Только переносимое приложение | 104,6 МБ |
+| `PBIX-Local-1.6.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,3 МБ |
+| `PBIX-Local-1.6.0-portable.exe` | Только переносимое приложение | 104,6 МБ |
 
 Исходный код, PBIX-файлы и тестовые данные в этот пакет не входят.
 

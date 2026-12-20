@@ -4,6 +4,7 @@ import { Fullscreen, LockKeyhole, X } from 'lucide-react'
 import { getShellStrings, RU, type Language } from './i18n'
 
 import { offlineOnly } from './offline'
+import { ScreenExcel } from './ScreenExcel'
 
 export type OpenedFile = {
   id?: number
@@ -23,11 +24,14 @@ type EngineViewProps = {
   language: Language
   workerFactory: () => Worker
   onReady?: (file: OpenedFile | null) => void
+  onHasReport?: (has: boolean) => void
+  reportOnly?: boolean
   stateRef?: React.RefObject<(() => string) | null>
   initialState?: string
 }
 
-export function EngineView({ opened, language, workerFactory, onReady, stateRef, initialState }: EngineViewProps) {
+export function EngineView({ opened, language, workerFactory, onReady, onHasReport, reportOnly = false, stateRef, initialState }: EngineViewProps) {
+  const [reportActive, setReportActive] = useState(false)
   const [onlinePrompt, setOnlinePrompt] = useState<OnlinePrompt | null>(null)
   const [mode, setCalendar] = useState<PbixFile['calendar']>()
   const [currentState, setReload] = useState(initialState)
@@ -43,7 +47,9 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
     const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
       initialState: currentState,
       onCalendar: setCalendar,
-      onReady: () => onReady?.(opened),
+      reportOnly,
+      onReportActive: setReportActive,
+      onReady: hasReport => { onReady?.(opened); onHasReport?.(hasReport) },
       worker: workerFactory,
       allowOnline: (what, hosts, sizeMb) => offlineOnly ? Promise.resolve(false) : new Promise<boolean>((resolve) => {
         promptResolver.current?.(false)
@@ -65,17 +71,18 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
       handleRef.current = null
       container.replaceChildren()
     }
-  }, [opened, workerFactory, onReady, stateRef, currentState])
+  }, [opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, currentState])
 
   useEffect(() => {
     handleRef.current?.setLanguage(language, language === 'ru' ? RU : undefined)
-  }, [language, opened, workerFactory, onReady, stateRef, currentState])
+  }, [language, opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, currentState])
 
   const switchCalendar = () => {
     if (!handleRef.current) return
     const state = JSON.parse(handleRef.current.reportState())
     state.storedCalendar = mode !== 'stored'
     onReady?.(null)
+    setReportActive(false)
     setCalendar(undefined)
     setReload(JSON.stringify(state))
   }
@@ -107,6 +114,7 @@ export function EngineView({ opened, language, workerFactory, onReady, stateRef,
     <>
       <section ref={sectionRef} className="viewer-shell" aria-label={`${t.viewerLabel} ${opened.name}`}>
         <div className="viewer-local-badge">
+          {reportActive && <ScreenExcel viewer={viewerRef} t={t} />}
           {mode && <div className="calendar-mode">
             {mode === 'current' ? t.currentCalendar : mode === 'stored' ? t.storedCalendar : t.unavailableCalendar}
             {mode !== 'unavailable' && <button type="button" onClick={switchCalendar}>{mode === 'current' ? t.useStored : t.useCurrent}</button>}

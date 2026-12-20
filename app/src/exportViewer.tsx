@@ -4,13 +4,14 @@ import { FileBarChart, PackageCheck, X } from 'lucide-react'
 import InlinePbixWorker from 'pbixview/worker?worker&inline'
 import './index.css'
 import './App.css'
+import './exports.css'
 import { EngineView, type OpenedFile } from './EngineView'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { formatBytes, getShellStrings, type Language } from './i18n'
 
 declare global {
   interface Window {
-    __PBIX_EXPORT__?: { name: string; language: Language; state?: string; offline?: boolean }
+    __PBIX_EXPORT__?: { name: string; language: Language; state?: string; offline?: boolean; light?: boolean }
   }
 }
 
@@ -34,6 +35,7 @@ function loadEmbeddedReport(): OpenedFile | null {
 }
 
 export function ExportViewer() {
+  const light = window.__PBIX_EXPORT__?.light === true
   const [opened] = useState<OpenedFile | null>(loadEmbeddedReport)
   const [language, setLanguage] = useState<Language>(window.__PBIX_EXPORT__?.language === 'en' ? 'en' : 'ru')
   const [notice, setNotice] = useState('')
@@ -59,7 +61,7 @@ export function ExportViewer() {
           </div>
         )}
         <div className="topbar-actions">
-          <span className="standalone-badge"><PackageCheck size={15} /> {t.standalone}</span>
+          <span className="standalone-badge"><PackageCheck size={15} /> {light ? 'HTML Light' : t.standalone}</span>
           <LanguageSwitcher language={language} label={t.language} onChange={setLanguage} />
         </div>
       </header>
@@ -71,7 +73,7 @@ export function ExportViewer() {
         </div>
       )}
 
-      {opened && <EngineView opened={opened} language={language} workerFactory={workerFactory} initialState={window.__PBIX_EXPORT__?.state || undefined} />}
+      {opened && <EngineView opened={opened} language={language} workerFactory={workerFactory} reportOnly={light} initialState={window.__PBIX_EXPORT__?.state || undefined} />}
     </main>
   )
 }

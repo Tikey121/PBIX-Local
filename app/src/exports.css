@@ -1,0 +1,94 @@
+.export-light {
+  border-color: oklch(0.64 0.09 116);
+  color: oklch(0.92 0.10 110);
+  white-space: nowrap;
+}
+.export-light:not(:disabled):hover {
+  background: oklch(0.36 0.05 172);
+}
+.screen-excel, .screen-close {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border:0;
+  background:none;
+}
+.screen-excel {
+  margin-right:auto;
+  flex-shrink:0;
+  gap:6px;
+  font-size:12px;
+  font-weight:750;
+  color:#136340;
+  padding:4px 8px;
+  border-radius:5px;
+}
+.screen-excel:hover, .screen-close:hover { background:#e1efe7; }
+.screen-preview {
+  position:fixed;
+  margin:auto;
+  color:var(--ink);
+  font-size:14px;
+  font-weight:400;
+  letter-spacing:normal;
+  padding:0;
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--surface);
+  box-shadow:0 20px 80px #10292e38;
+  width:min(830px,94vw);
+  max-height:88dvh;
+}
+.screen-preview[open] {display:flex;flex-direction:column;}
+.screen-preview::backdrop {background:#0c202999}
+.screen-heading,.screen-footer {display:flex;gap:12px;align-items:center;padding:19px 24px;}
+.screen-heading {align-items:flex-start;border-bottom:1px solid var(--line)}
+.screen-heading h2 {margin:0 0 7px;font-size:21px;font-weight:800;letter-spacing:-.025em}
+.screen-preview p {font-size:13px;color:var(--ink-soft);margin:0;line-height:1.5}
+.screen-close {border-radius:6px;height:32px;min-width:32px}
+.screen-list {overflow:auto;min-height:0;padding:18px 24px;background:var(--paper);display:grid;grid-auto-rows:max-content;gap:14px}
+.screen-card {min-width:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:white}
+.screen-card label {display:flex;align-items:center;gap:10px;cursor:pointer;padding:11px 14px;font-size:14px}
+.screen-card label strong {overflow-wrap:anywhere}
+.screen-card label span {margin-left:auto;white-space:nowrap;font-size:12px;color:var(--ink-soft)}
+.screen-card input {width:16px;height:16px;accent-color:#176b3a;flex-shrink:0}
+.screen-card:has(input:not(:checked)) .screen-grid {opacity:.47}
+.screen-grid {overflow:auto;max-height:270px}
+.screen-grid table {width:100%;border-collapse:collapse;text-align:left;font-size:13px;font-family:'Segoe UI',sans-serif}
+.screen-grid td,.screen-grid th {padding:5px 12px;border-top:1px solid #dde6e4;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;min-width:82px}
+.screen-grid th {background:#e6efed}
+.screen-footer {border-top:1px solid var(--line)}
+.screen-footer>span,.screen-footer>progress {margin-right:auto;font-size:13px;color:var(--ink-soft)}
+.screen-footer>span[role=alert]{color:#a23818}
+.screen-preview .screen-skip{font-size:12px}
+@media (max-width:1250px) {
+  .app-shell.is-open .topbar{gap:12px;padding-inline:16px}
+  .app-shell.is-open .topbar-actions{gap:6px}
+  .app-shell.is-open .button-quiet{padding-inline:10px}
+  .app-shell.is-open .file-summary-size,.app-shell.is-open .close-button span{display:none}
+  .app-shell.is-open .file-summary{min-width:0;flex:1}
+  .app-shell.is-open .file-summary-name{min-width:0;max-width:100%}
+}
+@media (max-width:990px) {
+  .app-shell.is-open .brand-name,.app-shell.is-open .open-button span{display:none}
+}
+@media (max-width:760px) {
+  .app-shell.is-open .topbar{padding-inline:8px;gap:6px}
+  .app-shell.is-open .topbar-actions{gap:4px}
+  .app-shell.is-open .topbar-actions button{min-width:34px;min-height:36px;padding:5px 7px}
+  .app-shell.is-open .viewer-local-badge:has(.screen-excel){display:flex;font-size:0;height:auto;min-height:32px;gap:4px;padding:3px 6px;flex-wrap:wrap;}
+  .app-shell.is-open .viewer-local-badge:has(.screen-excel) > span{display:none}
+  .screen-excel{font-size:12px}
+  .screen-heading,.screen-list,.screen-footer{padding:12px}
+  .screen-heading h2{font-size:18px}
+  .screen-footer{flex-wrap:wrap;gap:8px}
+  .screen-footer>span,.screen-footer>progress{width:100%}
+  .calendar-mode{font-size:11px}
+  .export-light svg{display:none}
+}
+@media (max-width:400px) {
+  .app-shell.is-open .brand{display:none}
+  .app-shell.is-open .topbar-actions{width:100%;justify-content:space-between}
+  .app-shell.is-open .export-light{font-size:12px}
+  .app-shell.is-open .topbar-actions button{min-width:30px;padding-inline:4px}
+}

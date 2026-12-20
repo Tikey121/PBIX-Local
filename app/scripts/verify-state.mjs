@@ -65,7 +65,10 @@ export async function checkBakery(page) {
 export async function checkOpening(page) {
   const open = file => fileInput(page).setInputFiles(file)
   const alert = page.getByRole('alert')
-  const disabled = async () => assert.ok(await page.locator('.export-button').isDisabled())
+  const disabled = async () => {
+    assert.ok(await page.locator('.export-button').isDisabled())
+    assert.ok(await page.locator('.export-light').isDisabled())
+  }
   await open(fake('empty.pbix', []))
   await alert.filter({ hasText: 'пуст' }).waitFor()
   await open(fake('invalid.txt', 'invalid'))

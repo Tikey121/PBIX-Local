@@ -77,7 +77,7 @@ function frame(c: ChartData): { root: SVGElement; top: number } {
       const label = clip(s.name, 130), w = textW(label) + 24;
       if (x + w > c.w && x > 4) { row++; x = 4; }
       if (row >= maxRows) break;
-      root.append(svg('circle', { cx: x + 5, cy: 9 + row * 16, r: 4.5, fill: s.color }), svg('text', { x: x + 13, y: 13 + row * 16, class: 'pv-t' }, label));
+      root.append(svg('circle', { cx: x + 5, cy: 9 + row * 16, r: 4.5, fill: s.color }), svg('text', { x: x + 13, y: 13 + row * 16, class: 'pv-t', 'data-series-index':c.series.indexOf(s) }, label));
       x += w;
     }
     top = 22 + Math.min(row, maxRows - 1) * 16;
@@ -138,7 +138,7 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
     for (const k of t) root.append(svg('line', { x1: X(k), x2: X(k), y1: top, y2: H - axis, class: 'pv-grid' }), svg('text', { x: X(k), y: H - 5, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, short(k, fmt)));
     c.labels.forEach((l, i) => {
       const y = top + i * rowH, g = svg('g', { class: o.picked?.size && !o.picked.has(i) ? 'pv-off' : '' });
-      g.append(svg('text', { x: lw - 6, y: y + rowH / 2 + 4, class: 'pv-t', 'text-anchor': 'end' }, clip(l, lw - 8), tip(l)));
+      g.append(svg('text', { x: lw - 6, y: y + rowH / 2 + 4, class: 'pv-t', 'data-category-index':i, 'text-anchor': 'end' }, clip(l, lw - 8), tip(l)));
       let p = 0, m = 0;
       const bh = Math.min(rowH * 0.75, stack === 'none' ? rowH * 0.75 : 46), each = stack === 'none' ? bh / Math.max(1, bars.length) : bh, y0 = y + (rowH - bh) / 2;
       bars.forEach((s, k) => {
@@ -154,7 +154,7 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
           const inside = stack !== 'none' && bars.length > 1;
           if (!inside || Math.abs(X(to) - X(from)) > textW(label) + 4) g.append(svg('text', {
             x: inside ? (X(from)+X(to))/2 : X(to) + (v >= 0 ? 3 : -3), y: yy + hh / 2 + 4,
-            class: inside ? 'pv-t pv-on' : 'pv-t pv-lab', 'text-anchor': inside ? 'middle' : v >= 0 ? 'start' : 'end',
+            'data-label-index':i,'data-label-series':c.series.indexOf(s),class: inside ? 'pv-t pv-on' : 'pv-t pv-lab', 'text-anchor': inside ? 'middle' : v >= 0 ? 'start' : 'end',
           },label));
         }
       });
@@ -196,8 +196,8 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
   c.labels.forEach((l, i) => {
     const cx = x0 + band * (i + 0.5);
     if (!o.hideCategory && i % every === 0) root.append(slant
-      ? svg('text', { x: cx, y: y0 + 10, class: 'pv-t pv-dim', 'text-anchor': 'end', transform: `rotate(-45 ${cx} ${y0 + 10})` }, clip(l, axis * 1.35), tip(l))
-      : svg('text', { x: cx, y: y0 + 13, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, l));
+      ? svg('text', { x: cx, y: y0 + 10, class: 'pv-t pv-dim', 'data-category-index':i, 'text-anchor': 'end', transform: `rotate(-45 ${cx} ${y0 + 10})` }, clip(l, axis * 1.35), tip(l))
+      : svg('text', { x: cx, y: y0 + 13, class: 'pv-t pv-dim', 'data-category-index':i, 'text-anchor': 'middle' }, l));
     if (!bars.length || o.area) return;
     const g = svg('g', { class: o.picked?.size && !o.picked.has(i) ? 'pv-off' : '' }), bw = Math.min(band * 0.8, 120), each = stack === 'none' ? bw / bars.length : bw;
     let p = 0, m = 0;
@@ -211,7 +211,7 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
       if (hv) g.append(svg('rect', { x: xx, y: Math.min(Y(from), Y(from + hv)), width: ww, height: Math.max(0.5, Math.abs(Y(from + hv) - Y(from))), fill: s.colors?.[i] ?? s.color, 'pointer-events': 'none' }));
       if (o.labels && each >= textW(short(s.values[i]!, s.format)) * 0.8) {
         const inside = stack !== 'none', height = Math.abs(Y(to)-Y(from));
-        if (!inside || height > 13) g.append(svg('text', { x: xx + ww / 2, y: inside ? (Y(from)+Y(to))/2+4 : v >= 0 ? Y(to) - 3 : Y(to) + 11, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format)));
+        if (!inside || height > 13) g.append(svg('text', { 'data-label-index':i,'data-label-series':c.series.indexOf(s),x: xx + ww / 2, y: inside ? (Y(from)+Y(to))/2+4 : v >= 0 ? Y(to) - 3 : Y(to) + 11, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format)));
       }
     });
     click(g, o, i);
@@ -239,11 +239,11 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
     root.append(svg('path', { d: path(line), fill: 'none', stroke: s.color, 'stroke-width': s.strokeWidth ?? 2, 'stroke-linejoin': 'round', ...(s.dash ? {'stroke-dasharray':s.dash} : {}) }));
     pts.forEach((p, i) => { if (p) root.append(svg('circle', { cx: p[0], cy: p[1], r: n > 60 ? 3 : 4, fill: s.colors?.[i] ?? s.color, 'fill-opacity': n === 1 || s.marker || s.colors?.[i] ? 1 : 0 }, tip(`${c.labels[i]}\n${s.name}: ${show(s.values[i], s.format)}`))); });
     // Labels on a line, as many as fit.
-    if (o.labels && !stacked) { const step = Math.max(1, Math.ceil(40 / band)); pts.forEach((p, i) => { if (p && i % step === 0) root.append(svg('text', { x: p[0], y: p[1] - 7, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format))); }); }
+    if (o.labels && !stacked) { const step = Math.max(1, Math.ceil(40 / band)); pts.forEach((p, i) => { if (p && i % step === 0) root.append(svg('text', { 'data-label-index':i,'data-label-series':c.series.indexOf(s),x: p[0], y: p[1] - 7, class: 'pv-t pv-lab', 'text-anchor': 'middle' }, short(s.values[i]!, s.format))); }); }
   }
   if (o.area && o.totalLabels && stack === 'stacked') {
     const step = Math.max(1, Math.ceil(42/band));
-    under.forEach((v,i) => { if (!(i % step)) root.append(svg('text',{x:x0+band*(i+.5),y:Math.max(12,Y(v)-5),class:'pv-t pv-lab','text-anchor':'middle'},short(v,fmt))); });
+    under.forEach((v,i) => { if (!(i % step)) root.append(svg('text',{'data-label-index':i,x:x0+band*(i+.5),y:Math.max(12,Y(v)-5),class:'pv-t pv-lab','text-anchor':'middle'},short(v,fmt))); });
   }
   for (const r of o.refs ?? []) {
     const yy = r.second && t2.length ? Y2 : Y;
@@ -280,17 +280,17 @@ export function pieChart(c: ChartData, o: BarOptions & { donut?: boolean }): SVG
     const g = svg('g', { class: o.picked?.size && !o.picked.has(i) ? 'pv-off' : '' });
     g.append(svg('path', { d: r0 ? `M${p(R, at)}A${R} ${R} 0 ${big} 1 ${p(R, end)}L${p(r0, end)}A${r0} ${r0} 0 ${big} 0 ${p(r0, at)}Z` : `M${cx} ${cy}L${p(R, at)}A${R} ${R} 0 ${big} 1 ${p(R, end)}Z`, fill: colorAt(c, i), class: 'pv-slice' }, tip(`${c.labels[i]}\n${show(s.values[i], s.format)} (${((v / sum) * 100).toFixed(1)}%)`)));
     const mid = (at + to) / 2, rr = o.donut ? R * 0.8 : R * 0.68;
-    if (v / sum > 0.07 && R > 40) g.append(svg('text', { x: cx + rr * Math.cos(mid), y: cy + rr * Math.sin(mid) + 4, class: 'pv-t pv-on', 'text-anchor': 'middle' }, `${Math.round((v / sum) * 100)}%`));
+    if (v / sum > 0.07 && R > 40) g.append(svg('text', { 'data-label-index':i,x: cx + rr * Math.cos(mid), y: cy + rr * Math.sin(mid) + 4, class: 'pv-t pv-on', 'text-anchor': 'middle' }, `${Math.round((v / sum) * 100)}%`));
     click(g, o, i);
     root.append(g);
     at = to;
   });
   if (side) {
     const x = cx + R + 16, rows = Math.max(1, Math.floor((c.h - 8) / 17));
-    c.labels.slice(0, rows).forEach((l, i) => root.append(svg('circle', { cx: x, cy: 12 + i * 17, r: 4.5, fill: colorAt(c, i) }), svg('text', { x: x + 10, y: 16 + i * 17, class: 'pv-t' }, clip(l, c.w - x - 14), tip(l))));
+    c.labels.slice(0, rows).forEach((l, i) => root.append(svg('circle', { cx: x, cy: 12 + i * 17, r: 4.5, fill: colorAt(c, i) }), svg('text', { 'data-category-index':i,x: x + 10, y: 16 + i * 17, class: 'pv-t' }, clip(l, c.w - x - 14), tip(l))));
   } else {
     let x = 4;
-    for (const [i, l] of c.labels.entries()) { const t = clip(l, 90), w = textW(t) + 22; if (x + w > c.w) break; root.append(svg('circle', { cx: x + 5, cy: c.h - 10, r: 4.5, fill: colorAt(c, i) }), svg('text', { x: x + 13, y: c.h - 6, class: 'pv-t' }, t)); x += w; }
+    for (const [i, l] of c.labels.entries()) { const t = clip(l, 90), w = textW(t) + 22; if (x + w > c.w) break; root.append(svg('circle', { cx: x + 5, cy: c.h - 10, r: 4.5, fill: colorAt(c, i) }), svg('text', { 'data-category-index':i,x: x + 13, y: c.h - 6, class: 'pv-t' }, t)); x += w; }
   }
   return root;
 }
@@ -305,8 +305,8 @@ export function treemap(c: ChartData, o: BarOptions): SVGElement {
     if (list.length === 1) {
       const { i, v } = list[0], g = svg('g', { class: o.picked?.size && !o.picked.has(i) ? 'pv-off' : '' });
       g.append(svg('rect', { x: x + 0.5, y: y + 0.5, width: Math.max(0, w - 1), height: Math.max(0, h - 1), fill: colorAt(c, i) }, tip(`${c.labels[i]}\n${show(v, s.format)}`)));
-      if (w > 34 && h > 18) g.append(svg('text', { x: x + 6, y: y + 15, class: 'pv-t pv-on' }, clip(c.labels[i], w - 10)));
-      if (w > 40 && h > 36) g.append(svg('text', { x: x + 6, y: y + 30, class: 'pv-t pv-on' }, clip(short(v, s.format), w - 10)));
+      if (w > 34 && h > 18) g.append(svg('text', { 'data-category-index':i,x: x + 6, y: y + 15, class: 'pv-t pv-on' }, clip(c.labels[i], w - 10)));
+      if (w > 40 && h > 36) g.append(svg('text', { 'data-label-index':i,x: x + 6, y: y + 30, class: 'pv-t pv-on' }, clip(short(v, s.format), w - 10)));
       click(g, o, i);
       root.append(g);
       return;

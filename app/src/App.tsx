@@ -8,6 +8,7 @@ import {
   Check,
   ChevronRight,
   Download,
+  PanelsTopLeft,
   FileBarChart,
   FileUp,
   FolderOpen,
@@ -22,6 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import './App.css'
+import './exports.css'
 import { EngineView, type OpenedFile } from './EngineView'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { exportInteractiveHtml } from './exportHtml'
@@ -34,6 +36,8 @@ function App() {
   const [dragging, setDragging] = useState(false)
   const [reading, setReading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [light, setLight] = useState(false)
+  const [hasReport, setHasReport] = useState(false)
   const [notice, setNotice] = useState<keyof ShellStrings | ''>('')
   const [ready, setReady] = useState<OpenedFile | null>(null)
   const htmlTask = useRef<ReturnType<typeof beginExport> | null>(null)
@@ -81,6 +85,7 @@ function App() {
       const next = await load()
       if (request.current !== id) return
       setReady(null)
+      setHasReport(false)
       setOpened({ ...next, id })
     } catch (e) {
       if (request.current === id) setNotice(e instanceof ProjectError ? e.code : 'readFailed')
@@ -110,14 +115,19 @@ function App() {
     if (document.fullscreenElement) void document.exitFullscreen()
   }, [])
 
+  const askExport = (reportOnly: boolean) => {
+    setLight(reportOnly)
+    exportDialog.current?.showModal()
+  }
+
   const exportHtml = async () => {
-    if (!opened || ready !== opened || reading || exporting) return
-    const task = beginExport(shellRef.current!, 'HTML', t.cancel)
+    if (!opened || ready !== opened || reading || exporting || (light && !hasReport)) return
+    const task = beginExport(shellRef.current!, light ? 'HTML Light' : 'HTML', t.cancel)
     htmlTask.current = task
     setExporting(true)
     setNotice('')
     try {
-      await exportInteractiveHtml(opened, language, task, saveState.current?.checked ? stateRef.current?.() : undefined)
+      await exportInteractiveHtml(opened, language, task, saveState.current?.checked ? stateRef.current?.() : undefined, light)
       setNotice('exportReady')
     } catch {
       if (!task.signal.aborted) setNotice('exportFailed')
@@ -182,9 +192,13 @@ function App() {
           <LanguageSwitcher language={language} label={t.language} onChange={setLanguage} />
           {opened && (
             <>
-              <button className="button button-quiet export-button" type="button" onClick={() => exportDialog.current?.showModal()} disabled={exporting || reading || ready !== opened} title={t.exportHtml} aria-label={t.exportHtml} aria-haspopup="dialog">
-                {exporting ? <LoaderCircle className="spin" size={17} /> : <Download size={17} />}
-                <span>{exporting ? t.exportingHtml : t.exportHtml}</span>
+              <button className="button button-quiet export-button" type="button" onClick={() => askExport(false)} disabled={exporting || reading || ready !== opened} title={t.exportHtml} aria-label={t.exportHtml} aria-haspopup="dialog">
+                {exporting && !light ? <LoaderCircle className="spin" size={17} /> : <Download size={17} />}
+                <span>{exporting && !light ? t.exportingHtml : t.exportHtml}</span>
+              </button>
+              <button className="button button-quiet export-light" type="button" onClick={() => askExport(true)} disabled={exporting || reading || ready !== opened || !hasReport} title={t.lightHint} aria-label="HTML Light" aria-haspopup="dialog">
+                {exporting && light ? <LoaderCircle className="spin" size={17} /> : <PanelsTopLeft size={17} />}
+                <span>HTML Light</span>
               </button>
               <button className="button button-quiet close-button" type="button" onClick={closeFile} title={t.closeFile}>
                 <X size={18} /><span>{t.close}</span>
@@ -201,8 +215,8 @@ function App() {
       {opened && (
         <dialog ref={exportDialog} className="online-dialog export-confirm" aria-labelledby="export-title" aria-describedby="export-warning export-privacy">
           <span className="dialog-icon" aria-hidden="true"><LockKeyhole size={24} /></span>
-          <h2 id="export-title">{t.confirmTitle}</h2>
-          <p id="export-warning">{t.confirmWarning}</p>
+          <h2 id="export-title">{light ? t.lightTitle : t.confirmTitle}</h2>
+          <p id="export-warning">{light ? t.lightWarning : t.confirmWarning}</p>
           <p id="export-privacy">{t.confirmPrivacy}</p>
           <div className="dialog-hosts">{opened.name}</div>
           <label className="save-state"><input type="checkbox" defaultChecked ref={saveState} />{t.saveState}</label>
@@ -211,7 +225,7 @@ function App() {
             <button className="button button-primary" type="button" onClick={() => {
               exportDialog.current?.close()
               void exportHtml()
-            }}>{t.confirmSave}</button>
+            }}>{light ? t.lightSave : t.confirmSave}</button>
           </div>
         </dialog>
       )}
@@ -295,7 +309,7 @@ function App() {
           </footer>
         </section>
       ) : (
-        <EngineView key={opened.id} opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} stateRef={stateRef} />
+        <EngineView key={opened.id} opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} onHasReport={setHasReport} stateRef={stateRef} />
       )}
     </main>
   )
