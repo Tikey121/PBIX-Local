@@ -22,7 +22,7 @@ export async function exportInteractiveHtml(opened: OpenedFile, language: Langua
   const base64 = toBase64(opened.bytes)
   const html = template
     .replaceAll('%%PBIX_BASE64%%', base64)
-    .replaceAll('%%PBIX_NAME%%', safeJsonString(opened.name))
+    .replaceAll('%%PBIX_NAME%%', () => safeJsonString(opened.name))
     .replaceAll('%%PBIX_LANGUAGE%%', language)
 
   if (['%%PBIX_BASE64%%', '%%PBIX_NAME%%', '%%PBIX_LANGUAGE%%'].some((placeholder) => html.includes(placeholder))) {

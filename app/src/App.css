@@ -304,6 +304,19 @@ a:focus-visible {
   color: inherit;
 }
 
+.notice .folder-action {
+  width: auto;
+  height: auto;
+  padding: 6px;
+  text-decoration: underline;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.project-button {
+  margin-top: 18px;
+}
+
 .notice button:hover {
   background: oklch(0.88 0.06 50);
 }

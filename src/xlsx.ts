@@ -32,11 +32,12 @@ export async function tableXlsx(o: TableXlsxOptions): Promise<Blob> {
   const excel = await import('exceljs');
   const Workbook = excel.Workbook ?? excel.default?.Workbook;
   const book = new Workbook();
-  book.creator = 'PBIX Local — Tikey fork';
+  book.creator = 'PBIX Local — Tikey121';
   book.created = new Date();
   book.modified = new Date();
   const s = o.strings, d = o.data;
-  const sheet = book.addWorksheet(sheetName(o.metadata.visual || s.exportDataSheet), {
+  const infoName = sheetName(s.exportFilterSheet);
+  const sheet = book.addWorksheet(sheetName(o.metadata.visual || s.exportDataSheet, infoName), {
     views: [{ state: 'frozen', ySplit: 1, showGridLines: false }],
     properties: { defaultRowHeight: 20 },
   });
@@ -45,6 +46,14 @@ export async function tableXlsx(o: TableXlsxOptions): Promise<Blob> {
     ...d.measures.map((m, i) => ({ label: m.label, i: d.groups.length + i, format: m.format, measure: i })),
   ];
   heads.sort((a, b) => o.order.indexOf(a.label) - o.order.indexOf(b.label));
+  // ExcelJS propagates a column style to every existing cell, so establish
+  // defaults before adding rows with measure-specific formats.
+  heads.forEach((x, i) => {
+    const sample = d.rows.find(row => row[x.i] != null)?.[x.i];
+    const column = sheet.getColumn(i + 1);
+    column.numFmt = excelFormat(x.format, sample);
+    column.alignment = { vertical: 'middle', horizontal: typeof sample === 'number' || sample instanceof DateTime ? 'right' : 'left' };
+  });
   const header = sheet.addRow(heads.map(x => x.label));
   header.height = 28;
   header.eachCell(cell => {
@@ -77,15 +86,10 @@ export async function tableXlsx(o: TableXlsxOptions): Promise<Blob> {
       }
     });
   });
-  sheet.columns.forEach((column, i) => {
-    const x = heads[i]!, sample = d.rows.find(row => row[x.i] !== null)?.[x.i];
-    column.width = widths[i];
-    column.numFmt = excelFormat(x.format, sample);
-    column.alignment = { vertical: 'middle', horizontal: typeof sample === 'number' ? 'right' : 'left' };
-  });
+  widths.forEach((width, i) => { sheet.getColumn(i + 1).width = width; });
   if (heads.length) sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, d.rows.length + 1), column: heads.length } };
 
-  const info = book.addWorksheet(sheetName(s.exportFilterSheet), { views: [{ showGridLines: false }] });
+  const info = book.addWorksheet(infoName, { views: [{ showGridLines: false }] });
   info.columns = [{ width: 28 }, { width: 105 }];
   const add = (name: string, value: string | number | Date) => {
     const row = info.addRow([name, value]);
@@ -121,18 +125,29 @@ function excelValue(v: Value): string | number | boolean | null {
 function excelFormat(format: string | undefined, value: Value | undefined): string {
   if (!format) return value instanceof DateTime ? 'dd.mm.yyyy' : 'General';
   const f = format.trim();
-  if (/^(G|General)$/i.test(f)) return 'General';
+  if (value instanceof DateTime && /^(G|General|General Date)$/i.test(f)) return 'dd.mm.yyyy hh:mm:ss';
+  if (/^(G|General|General Number)$/i.test(f)) return 'General';
+  if (/^Percent(age)?$/i.test(f)) return '0.00%';
+  if (/^Standard$/i.test(f)) return '#,##0.00';
+  if (/^Fixed$/i.test(f)) return '0.00';
+  if (/^Scientific$/i.test(f)) return '0.00E+00';
+  if (/^Currency$/i.test(f)) return '$#,##0.00';
   if (/^General Date$/i.test(f)) return 'dd.mm.yyyy hh:mm:ss';
   if (/^Short Date$/i.test(f)) return 'dd.mm.yyyy';
   if (/^Long Date$/i.test(f)) return 'dddd, dd mmmm yyyy';
   if (/^Short Time$/i.test(f)) return 'hh:mm';
   if (/^Long Time$/i.test(f)) return 'hh:mm:ss';
   if (value instanceof DateTime && /^d$/i.test(f)) return 'dd.mm.yyyy';
-  return f.replace(/\\/g, '\\');
+  return f;
 }
 
-function sheetName(value: string): string {
-  return (value.replace(/[\\/*?:[\]]/g, '_').trim() || 'Table').slice(0, 31);
+function sheetName(value: string, reserved?: string): string {
+  const clean = (s: string) => s.slice(0, 31).replace(/[\uD800-\uDBFF]$/, '').replace(/^[\s']+|[\s']+$/g, '');
+  const name = clean(value.replace(/[\\/*?:[\]\x00-\x1f]/g, '_')) || 'Table';
+  if (/^history$/i.test(name) || name.toLowerCase() === reserved?.toLowerCase()) {
+    return clean(name.slice(0, 27)) + ' (2)';
+  }
+  return name;
 }
 
 function color(css: string): string | undefined {

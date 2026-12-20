@@ -1,7 +1,7 @@
 import { Ctx, DateTime, DaxError, compare, type Value } from 'daxlang';
 import { Binding, filterParts, pickKey, type ColumnRef, type Data, type Picks } from './bind.js';
 import { PALETTE, waterfall, axisChart, gauge, pieChart, scatter, short, show, toNum, treemap, type BarOptions, type RefLine, type ChartData, type Dot, type Series } from './charts.js';
-import { type PbixFile } from './file.js';
+import { Protected, type PbixFile } from './file.js';
 import { openFile } from './open.js';
 import { Need, Remote } from './remote.js';
 import { drawMap, geographyOf } from './map.js';
@@ -19,6 +19,8 @@ import { ensureStyles } from './styles.js';
 import { tableXlsx, type XlsxFilter } from './xlsx.js';
 
 export interface PbixViewOptions {
+  /** Called only after the viewer has opened a usable file. */
+  onReady?: () => void;
   language?: string;
   i18n?: Partial<Strings>;
   /** Save a CSV. Without it the browser downloads the file. */
@@ -33,6 +35,7 @@ export interface PbixViewOptions {
   onFullscreen?: () => void;
 }
 export interface PbixViewHandle {
+  setLanguage(language: string, i18n?: Partial<Strings>): void;
   destroy(): void;
   setReadingMode(on: boolean): void;
   /** For a host's back button: closes the open menu or focused visual; false when nothing was open. */
@@ -60,11 +63,13 @@ const regions = (langs: (string | undefined)[]) => langs.flatMap(l => { try { re
 
 export function createPbixView(container: HTMLElement, input: { bytes: Uint8Array; filename?: string }, options: PbixViewOptions = {}): PbixViewHandle {
   ensureStyles();
-  const s: Strings = { ...((options.language ?? navigator.language).startsWith('fr') ? FR : EN), ...options.i18n };
+  const dictionary = (lang: string, overrides?: Partial<Strings>): Strings => ({ ...(lang.startsWith('fr') ? FR : EN), ...overrides });
+  const s = dictionary(options.language ?? navigator.language, options.i18n);
   const root = h('div', { class: 'pv-root' });
   container.append(root);
   root.append(h('p', { class: 'pv-msg', role: 'status' }, s.opening));
-  const view = new View(root, s, options, input.filename ?? '');
+  const config = { ...options };
+  const view = new View(root, s, config, input.filename ?? '');
   // Touch has no hover: a tap shows what a mouse would read in the chart's tooltip.
   const bubble = h('div', { class: 'pv-touchtip', role: 'status', hidden: true });
   container.append(bubble);
@@ -86,12 +91,34 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
     hide = window.setTimeout(() => { bubble.hidden = true; }, 4000);
   });
   root.addEventListener('scroll', () => { bubble.hidden = true; }, true);
-  let gone = false;
+  let gone = false, ready = false;
+  let error: keyof Strings | undefined;
+  const showError = (e: unknown) => {
+    error = e instanceof Protected ? 'protectedFile'
+      : e instanceof Error && e.message === 'This file is too large to open here.' ? 'tooLarge'
+      : /\.(pbip|zip)$/i.test(input.filename ?? '') ? 'invalidProject' : 'invalidReport';
+    root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, s[error]));
+  };
   // Let the message show before the work starts.
   const timer = setTimeout(() => {
-    openFile(input.bytes, options.worker).then(r => { if (gone) r.worker?.terminate(); else view.open(r.file, r.worker); }).catch(e => { if (!gone) root.replaceChildren(h('p', { class: 'pv-msg', role: 'alert' }, `${s.cannotOpen} ${(e as Error).message}`)); });
+    openFile(input.bytes, options.worker).then(({ file, worker }) => {
+      if (gone) { worker?.terminate(); return; }
+      if (!file.model && !file.report?.pages.length && !file.queries.length) {
+        worker?.terminate();
+        throw new Error('Empty report');
+      }
+      view.open(file, worker);
+      ready = true;
+      if (!file.modelError && !file.reportError) options.onReady?.();
+    }).catch(e => { if (!gone) showError(e); });
   }, 30);
   return {
+    setLanguage(language, i18n) {
+      config.language = language;
+      Object.assign(s, dictionary(language, i18n));
+      if (ready) view.translate();
+      else if (root.firstElementChild) root.firstElementChild.textContent = s[error ?? 'opening'];
+    },
     back: () => view.closeLayer(),
     setReadingMode(on: boolean) {
       const b = view.fullBtn;
@@ -148,28 +175,42 @@ class View {
   private mark?: Bookmark;
   private goTo: (i: number, carry?: Picks) => void = () => {};
   private tip?: HTMLElement;
+  private tipTimer = 0;
+  private clearTip() {
+    clearTimeout(this.tipTimer);
+    this.tipTimer = 0;
+    this.tip?.remove();
+    this.tip = undefined;
+  }
   private frames: (() => void)[] = [];
   private typed = new Map<string, string>();
   private missedNote = h('p');
   constructor(private readonly root: HTMLElement, private readonly s: Strings, private readonly o: PbixViewOptions, private readonly sourceName: string) {}
 
-  destroy() { this.remote?.destroy(); for (const f of this.frames.splice(0)) f(); this.alive = false; this.observer?.disconnect(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
+  destroy() { this.alive = false; clearTimeout(this.relayout); this.stop(); this.remote?.destroy(); for (const f of this.frames.splice(0)) f(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
+
+  translate = () => {};
+  private focused?: { v: Visual; page: Page; title?: string };
+  private tableState?: { table: PbixTable; sorted: number; desc: boolean };
 
   open(file: PbixFile, worker?: Worker) {
     this.file = file;
     if (file.model) try { this.binding = new Binding(file.model); } catch (e) { file.modelError = (e as Error).message; }
     const b = this.binding;
     if (b && worker) this.remote = b.remote = new Remote(worker, () => b.engine); else worker?.terminate();
-    const tabs: [string, () => void][] = [];
-    if (file.report?.pages.length) tabs.push([this.s.pages, () => this.showPages()]);
-    if (file.model || file.modelError || file.live) tabs.push([this.s.data, () => this.showData()]);
-    if (file.model) tabs.push([this.s.model, () => this.showFormulas()]);
-    tabs.push([this.s.queries, () => this.showQueries()]);
+    const tabs: [keyof Strings, () => void][] = [];
+    if (file.report?.pages.length) tabs.push(['pages', () => this.showPages()]);
+    if (file.model || file.modelError || file.live) tabs.push(['data', () => this.showData()]);
+    if (file.model) tabs.push(['model', () => this.showFormulas()]);
+    tabs.push(['queries', () => this.showQueries()]);
+    let active = 0;
     const bar = h('div', { class: 'pv-tabs', role: 'tablist' });
     const go = (i: number) => {
+      active = i;
       this.stop();
       [...bar.children].forEach((b, k) => { b.setAttribute('aria-selected', String(k === i)); (b as HTMLElement).tabIndex = k === i ? 0 : -1; });
       this.body.replaceChildren();
+      if (file.reportError) this.body.append(h('p', { class: 'pv-note pv-warn', role: 'alert' }, this.s.layoutUnavailable));
       // Zoom is for the report pages; the other tabs are lists and text.
       this.stage = undefined;
       tabs[i][1]();
@@ -180,8 +221,33 @@ class View {
     tabs.forEach(([label], i) => bar.append(h('button', { type: 'button', role: 'tab', class: 'pv-tab', onclick: () => go(i), onkeydown: (e: KeyboardEvent) => {
       const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
       if (d) { const k = (i + d + tabs.length) % tabs.length; go(k); (bar.children[k] as HTMLElement).focus(); }
-    } }, label)));
+    } }, this.s[label])));
     this.root.replaceChildren(bar, this.body, this.bottomBar());
+    this.translate = () => {
+      tabs.forEach(([key], i) => { bar.children[i].textContent = this.s[key]; });
+      this.zoomSlider.title = this.s.zoom;
+      this.zoomSlider.setAttribute('aria-label', this.s.zoom);
+      if (this.fullBtn) {
+        this.fullBtn.title = this.fullBtn.getAttribute('aria-pressed') === 'true' ? this.s.exitFullscreen : this.s.fullscreen;
+        this.fullBtn.setAttribute('aria-label', this.fullBtn.title);
+      }
+      // Redraw the active tab with the same model, worker and query context.
+      const focus = this.focused;
+      const opened = [...this.body.querySelectorAll('details')].map(d => d.open);
+      const formula = this.body.querySelector<HTMLTextAreaElement>('.pv-try')?.value;
+      const answer = this.body.querySelector('.pv-result');
+      const scrolls = [...this.body.querySelectorAll('.pv-stage,.pv-doc,.pv-side,.pv-big-scroll')].map(el => [el.scrollLeft, el.scrollTop]);
+      go(active);
+      this.body.querySelectorAll('details').forEach((d, i) => { d.open = opened[i] ?? false; });
+      const area = this.body.querySelector<HTMLTextAreaElement>('.pv-try');
+      if (area && formula !== undefined) area.value = formula;
+      if (answer) this.body.querySelector('.pv-result')?.replaceChildren(...answer.childNodes);
+      if (focus) this.focusOn(focus.v, focus.page, focus.title);
+      this.body.querySelectorAll('.pv-stage,.pv-doc,.pv-side,.pv-big-scroll').forEach((el, i) => {
+        const pos = scrolls[i];
+        if (pos) requestAnimationFrame(() => el.scrollTo(pos[0], pos[1]));
+      });
+    };
     go(0);
   }
 
@@ -206,6 +272,7 @@ class View {
     const r = this.remote;
     if (!r) return f();
     for (let i = 0; ; i++) {
+      if (!this.alive) throw new Error('Viewer closed');
       const was = r.drawing;
       r.drawing = true;
       let wait: Promise<unknown>;
@@ -214,7 +281,7 @@ class View {
     }
   }
 
-  private stop() { this.queue = []; this.menu?.(); this.unfocus?.(); this.observer?.disconnect(); this.observer = undefined; }
+  private stop() { this.clearTip(); this.queue = []; this.menu?.(); this.unfocus?.(); this.observer?.disconnect(); this.observer = undefined; }
   private later(f: () => void) {
     this.queue.push(f);
     if (this.running) return;
@@ -233,7 +300,7 @@ class View {
     this.stage = stage;
     this.pinchOn(stage);
     if (this.page >= pages.length) this.page = 0;
-    if (pages[this.page].hidden) this.page = Math.max(0, pages.findIndex(p => !p.hidden));
+    if (!this.pageSeen && pages[this.page].hidden) this.page = Math.max(0, pages.findIndex(p => !p.hidden));
     const pick = (i: number, carry?: Picks) => {
       if (i !== this.page) this.history.push(this.page);
       this.page = i;
@@ -268,7 +335,7 @@ class View {
       more.setAttribute('aria-current', 'false');
     };
     // Only what the reader needs to know: no data, or no model to read.
-    const note = this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? '' : this.file.modelError ?? this.s.noModel;
+    const note = this.file.modelError ? this.s.modelUnavailable : this.file.noData ? this.s[this.file.noData === 'template' ? 'templateNote' : 'projectNote'] : this.file.model ? '' : this.s.noModel;
     // Power BI refuses a model with two equal paths between tables; say which one is taken.
     const ties = this.binding?.engine.ambiguous() ?? [];
     const tieNotes = ties.slice(0, 3).map(([x, y]) => h('p', { class: 'pv-note pv-warn' }, fill(this.s.equalPaths, { a: x, b: y })));
@@ -290,6 +357,7 @@ class View {
   /** One visual over the whole report area, as Power BI's focus mode. */
   private focusOn(v: Visual, p: Page, title: string | undefined) {
     this.unfocus?.();
+    this.focused = { v, page: p, title };
     const inner = h('div', { class: 'pv-inner' });
     const back = h('button', { type: 'button', class: 'pv-btn', onclick: () => close() }, `← ${this.s.backToReport}`);
     const layer = h('div', { class: 'pv-focus', role: 'dialog', 'aria-label': title?.trim() || this.s.focus }, h('div', { class: 'pv-focushead' }, back, title?.trim() ? h('span', { class: 'pv-title' }, title) : ''), inner);
@@ -304,6 +372,8 @@ class View {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
     const close = () => {
       seen.disconnect(); layer.remove(); document.removeEventListener('keydown', key); this.unfocus = undefined;
+      this.focused = undefined;
+      if (!this.alive) return;
       // Choices made while focused show on the page too.
       this.redrawPage?.();
       requestAnimationFrame(() => this.stage?.querySelector<HTMLElement>(`[data-vid="${CSS.escape(v.id)}"] .pv-focusbtn`)?.focus());
@@ -446,6 +516,7 @@ class View {
   }
 
   private drawPage(p: Page, stage: HTMLElement) {
+    this.clearTip();
     this.queue = [];
     this.remote?.cancel();
     for (const f of this.frames.splice(0)) f();
@@ -532,17 +603,20 @@ class View {
     if (!page || !b) return;
     const catProj = ['Category', 'Group', 'Rows', 'Axis', 'Details', 'Values'].flatMap(r => v.roles[r] ?? []).find(x => b.columnOf(x.field)), ref = catProj && b.columnOf(catProj.field);
     if (!ref) return;
-    let timer = 0, shown = '';
-    const hide = () => { clearTimeout(timer); this.tip?.remove(); this.tip = undefined; shown = ''; };
+    let shown = '';
+    const hide = () => { this.clearTip(); shown = ''; };
     box.addEventListener('mouseleave', hide);
     box.addEventListener('mousemove', e => {
       const t = (e.target as Element).closest('rect, path, circle, tr');
       const label = t?.querySelector(':scope > title')?.textContent?.split('\n')[0] ?? (t?.tagName === 'TR' ? (t as HTMLTableRowElement).cells?.[0]?.textContent ?? '' : '');
       if (!label) { hide(); return; }
       if (label === shown) { if (this.tip) this.place(this.tip, e); return; }
-      clearTimeout(timer);
-      timer = window.setTimeout(async () => {
-        const all = (await this.away(() => b.query([ref], [], new Ctx(), { max: 5000 }))).rows.map(r => r[0]), val = all.find(x => (show(x, b.col(ref)?.format) || '(blank)') === label);
+      clearTimeout(this.tipTimer);
+      const timer = this.tipTimer = window.setTimeout(async () => {
+        if (!this.alive || !box.isConnected) return;
+        const data = await this.away(() => b.query([ref], [], new Ctx(), { max: 5000 })).catch(() => undefined);
+        if (!data || !this.alive || !box.isConnected || timer !== this.tipTimer) return;
+        const val = data.rows.map(r => r[0]).find(x => (show(x, b.col(ref)?.format) || '(blank)') === label);
         if (val === undefined) return;
         this.tip?.remove();
         shown = label;
@@ -829,8 +903,9 @@ class View {
           const url = this.o.placesUrl ?? PLACES_URL;
           const place = async () => {
             holder.replaceChildren(h('p', { class: 'pv-small', role: 'status' }, this.s.placing));
-            const ref = pi >= 0 ? d.groups[pi].ref : undefined, context = await this.away(() => this.placeContext(ref, ctx));
             try {
+              const ref = pi >= 0 ? d.groups[pi].ref : undefined, context = await this.away(() => this.placeContext(ref, ctx));
+              if (!this.alive || !holder.isConnected) return;
               const at = findPlaces(await loadPlaces(url), places, context, regions([this.o.language, ...(navigator.languages ?? [])]));
               for (const s of spots) { const ll = s.place ? at.get(s.place) : undefined; if (ll) { s.lat = ll[0]; s.lon = ll[1]; } }
               const missing = places.filter(x => !at.get(x));
@@ -1460,7 +1535,16 @@ class View {
       const t = input.value.trim().toLowerCase();
       this.typed.set(key, input.value);
       if (!t) this.picks.delete(key);
-      else { const all = (await this.away(() => b.query([ref], [], ctx, { max: 20000 }))).rows.map(r => r[0]); this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t))); }
+      else {
+        try {
+          const all = (await this.away(() => b.query([ref], [], ctx, { max: 20000 }))).rows.map(r => r[0]);
+          if (!this.alive || !input.isConnected || input.value.trim().toLowerCase() !== t) return;
+          this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t)));
+        } catch (e) {
+          if (this.alive && input.isConnected) box.append(h('p', { class: 'pv-warn', role: 'alert' }, fill(this.s.formulaFailed, { why: (e as Error).message })));
+          return;
+        }
+      }
       redraw();
     };
     input.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); });
@@ -1684,7 +1768,7 @@ class View {
 
   private showData() {
     const m = this.file.model, b = this.binding;
-    if (!m) { this.body.append(h('p', { class: 'pv-msg' }, this.file.modelError ?? this.s.noModel)); return; }
+    if (!m || this.file.modelError) { this.body.append(h('p', { class: 'pv-msg' }, this.file.modelError ? this.s.modelUnavailable : this.s.noModel)); return; }
     const list = h('nav', { class: 'pv-side' }), main = h('div', { class: 'pv-main' });
     const pick = (t: PbixTable, btn: Element) => { for (const x of list.querySelectorAll('button')) x.setAttribute('aria-current', String(x === btn)); this.showTable(t, main); };
     const count = new Map<string, HTMLElement>();
@@ -1695,7 +1779,9 @@ class View {
     this.body.append(...this.roleBar(() => { this.body.replaceChildren(); this.showData(); }), h('div', { class: 'pv-split' }, list, main));
     // Row counts of what the role chosen in "view as" may see.
     if (b) this.away(() => b.off('sizes', [], () => tableSizes(b.engine.model))).then(n => { for (const [k, x] of count) if (n[k] !== undefined) x.textContent = n[k].toLocaleString(); }, () => undefined);
-    const first = list.querySelector('button');
+    const first = count.get(this.tableState?.table.name ?? '')?.closest('button') ?? list.querySelector('button');
+    const details = first?.closest('details');
+    if (details) details.open = true;
     if (first) first.click();
   }
 
@@ -1708,7 +1794,9 @@ class View {
 
   private showTable(t: PbixTable, main: HTMLElement) {
     const cols = t.columns, ROW = 26, b = this.binding;
-    let sorted = -1, desc = false, n = t.rows, token = 0;
+    const state = this.tableState = this.tableState?.table === t ? this.tableState : { table: t, sorted: -1, desc: false };
+    let { sorted, desc } = state;
+    let n = t.rows, token = 0;
     const body = h('tbody'), above = h('tr', { 'aria-hidden': 'true' }), below = h('tr', { 'aria-hidden': 'true' });
     const draw = async () => {
       const mine = ++token, first = Math.max(0, Math.floor(scroll.scrollTop / ROW) - 10), last = Math.min(n, first + Math.ceil((scroll.clientHeight || 500) / ROW) + 20);
@@ -1723,10 +1811,12 @@ class View {
     const ths = cols.map((c, k) => h('th', { scope: 'col' }, h('button', { type: 'button', class: 'pv-sort', title: `${c.type}${c.description ? `\n${c.description}` : ''}${c.expression ? `\n= ${c.expression}` : ''}`, onclick: () => {
       desc = sorted === k ? !desc : false;
       sorted = k;
+      Object.assign(state, { sorted, desc });
       ths.forEach((x, i) => x.setAttribute('aria-sort', i === k ? (desc ? 'descending' : 'ascending') : 'none'));
       scroll.scrollTop = 0;
       void draw();
     } }, c.name)));
+    if (sorted >= 0) ths[sorted]?.setAttribute('aria-sort', desc ? 'descending' : 'ascending');
     const table = h('table', { class: 'pv-table pv-fixed', 'aria-rowcount': n + 1 }, h('thead', {}, h('tr', {}, h('th'), ...ths)), body);
     const scroll = h('div', { class: 'pv-scroll pv-big-scroll', tabindex: 0, onscroll: () => void draw() }, table);
     const size = h('span', { class: 'pv-dimtext' }, `${fill(this.s.rows, { n: n.toLocaleString() })}, ${fill(this.s.columns, { n: cols.length })}`);
@@ -1774,7 +1864,7 @@ class View {
         metadata: { source: this.sourceName, page: page.title, visual, filters, picks, truncated: d.truncated },
         strings: this.s,
       });
-      this.download(`${page.title} - ${visual}`.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx', blob);
+      if (this.alive) this.download(`${page.title} - ${visual}`.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx', blob);
     } catch (e) {
       const message = fill(this.s.exportFailed, { why: (e as Error).message });
       button.parentElement?.append(h('span', { class: 'pv-small pv-warn pv-export-error', role: 'alert' }, message));

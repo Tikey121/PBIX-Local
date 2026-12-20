@@ -1,4 +1,10 @@
 export const EN = {
+  layoutUnavailable: 'The report layout could not be read. Data is available, but HTML export is disabled.',
+  protectedFile: 'This file is encrypted. Open it in Power BI with an authorised account.',
+  invalidProject: 'Cannot open this project. Select a single PBIP project folder or ZIP containing the report and its model.',
+  invalidReport: 'Cannot open the report. Check that the file is a complete, valid PBIX or PBIT.',
+  tooLarge: 'The uncompressed report exceeds 1 GB. Choose a smaller report.',
+  modelUnavailable: 'The data model could not be read. Only part of the report is available. HTML export is unavailable.',
   pages: 'Report', data: 'Data', model: 'Formulas', queries: 'Queries',
   opening: 'Opening…', cannotOpen: 'This file could not be opened.', noModel: 'This report keeps its data on a server, so there are no tables in this file.',
   noReport: 'This file has no report pages.', morePages: 'More pages', focus: 'Show this visual large', backToReport: 'Back to the report', noRows: 'No data',
@@ -17,6 +23,12 @@ export const EN = {
 };
 export type Strings = typeof EN;
 export const FR: Strings = {
+  layoutUnavailable: 'La mise en page est illisible. Les données restent disponibles, mais l’export HTML est désactivé.',
+  protectedFile: 'Ce fichier est chiffré. Ouvrez-le dans Power BI avec un compte autorisé.',
+  invalidProject: 'Sélectionnez un dossier ou une archive ZIP contenant un seul projet PBIP avec son rapport et son modèle.',
+  invalidReport: 'Impossible de lire le rapport. Vérifiez le fichier PBIX ou PBIT.',
+  tooLarge: 'Le rapport décompressé dépasse 1 Go. Choisissez un rapport plus petit.',
+  modelUnavailable: 'Modèle illisible. Le rapport est incomplet et l’export HTML est indisponible.',
   pages: 'Rapport', data: 'Données', model: 'Formules', queries: 'Requêtes',
   opening: 'Ouverture…', cannotOpen: 'Ce fichier n’a pas pu être ouvert.', noModel: 'Ce rapport garde ses données sur un serveur : ce fichier ne contient pas de tables.',
   noReport: 'Ce fichier n’a pas de pages de rapport.', morePages: 'Autres pages', focus: 'Afficher ce visuel en grand', backToReport: 'Retour au rapport', noRows: 'Aucune donnée',

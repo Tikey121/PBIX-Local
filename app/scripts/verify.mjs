@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import ExcelJS from 'exceljs'
 import { unzipSync, zipSync } from 'fflate'
+import { checkBakery, checkOpening, checkStoreState, dropProject } from './verify-state.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const samples = path.resolve(process.env.PBIX_SAMPLES || path.join(root, '..', 'samples'))
@@ -61,7 +62,7 @@ async function workbook(page, expected, name) {
 
 async function open(page, file) {
   const previous = await page.locator('.pv-root').elementHandles()
-  await page.locator('input[type=file]').setInputFiles(file)
+  await page.locator('input[type=file][accept]').setInputFiles(file)
   if (previous.length) await previous[0].waitForElementState('hidden')
   await page.locator('.pv-xlsx').waitFor({ timeout: 60000 })
 }
@@ -135,9 +136,18 @@ async function verify() {
     }
     const page = await create(false)
     await page.goto(origin)
+    await checkOpening(page)
+    await dropProject(page)
+    const bakery = path.join(out, 'bakery-interactive.html')
+    await confirmHtml(page, 'ru', bakery)
+    const project = await create(true)
+    await project.goto(pathToFileURL(bakery).href)
+    await checkBakery(project)
+    await project.close()
     await page.getByRole('button', { name: 'EN', exact: true }).click()
-    await page.locator('input[type=file]').setInputFiles(sample('store-sales'))
+    await page.locator('input[type=file][accept]').setInputFiles(sample('store-sales'))
     await page.getByText('$22.1M', { exact: true }).waitFor()
+    await checkStoreState(page)
     const store = path.join(out, 'store-sales-interactive.html')
     await confirmHtml(page, 'en', store)
     assert.ok(fs.readFileSync(store, 'utf8').includes(fs.readFileSync(sample('store-sales')).toString('base64')))

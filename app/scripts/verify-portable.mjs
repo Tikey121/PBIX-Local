@@ -3,6 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
 import { verifyTables } from './verify.mjs'
+import { checkOpening, checkStoreState } from './verify-state.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
@@ -43,7 +44,7 @@ try {
   const page = context.pages()[0]
   const errors = []
   const externalRequests = []
-  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('pageerror', (error) => errors.push(error.stack || error.message))
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
   page.on('request', (request) => {
     const url = request.url()
@@ -59,9 +60,11 @@ try {
   const forkHref = await forkLink.getAttribute('href')
   const legacyForkText = /Tikey fork|Форк Tikey/.test(forkText || '') ? 1 : 0
   await page.screenshot({ path: path.join(root, 'test-output', 'portable-welcome.png') })
+  await checkOpening(page)
+  await page.locator('.close-button').click()
   await page.getByRole('button', { name: 'EN', exact: true }).click()
   await page.getByRole('button', { name: 'Open file', exact: true }).waitFor()
-  await page.locator('input[type=file]').setInputFiles(path.join(samples, 'store-sales.pbix'))
+  await page.locator('input[type=file][accept]').setInputFiles(path.join(samples, 'store-sales.pbix'))
   await page.getByText('$22.1M', { exact: true }).waitFor({ timeout: 60_000 })
   await page.getByText('Jan', { exact: true }).first().waitFor({ timeout: 60_000 })
   await page.getByRole('tab', { name: 'Data', exact: true }).click()
@@ -81,6 +84,7 @@ try {
     externalRequests,
     errors,
   }
+  await checkStoreState(page)
   await page.getByRole('button', { name: 'RU', exact: true }).click()
   await verifyTables(page, 'portable')
   console.log(JSON.stringify(result, null, 2))

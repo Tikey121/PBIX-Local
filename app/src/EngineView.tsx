@@ -19,9 +19,10 @@ type EngineViewProps = {
   opened: OpenedFile
   language: Language
   workerFactory: () => Worker
+  onReady?: (file: OpenedFile) => void
 }
 
-export function EngineView({ opened, language, workerFactory }: EngineViewProps) {
+export function EngineView({ opened, language, workerFactory, onReady }: EngineViewProps) {
   const [onlinePrompt, setOnlinePrompt] = useState<OnlinePrompt | null>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
   const sectionRef = useRef<HTMLElement>(null)
@@ -33,8 +34,7 @@ export function EngineView({ opened, language, workerFactory }: EngineViewProps)
     if (!viewerRef.current) return
     const container = viewerRef.current
     const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
-      language,
-      ...(language === 'ru' ? { i18n: RU } : {}),
+      onReady: () => onReady?.(opened),
       worker: workerFactory,
       allowOnline: (what, hosts, sizeMb) => new Promise<boolean>((resolve) => {
         promptResolver.current?.(false)
@@ -54,7 +54,11 @@ export function EngineView({ opened, language, workerFactory }: EngineViewProps)
       handleRef.current = null
       container.replaceChildren()
     }
-  }, [opened, language, workerFactory])
+  }, [opened, workerFactory, onReady])
+
+  useEffect(() => {
+    handleRef.current?.setLanguage(language, language === 'ru' ? RU : undefined)
+  }, [language, opened, workerFactory, onReady])
 
   useEffect(() => {
     const syncFullscreen = () => handleRef.current?.setReadingMode(Boolean(document.fullscreenElement))

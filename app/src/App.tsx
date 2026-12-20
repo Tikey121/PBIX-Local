@@ -23,7 +23,8 @@ import './App.css'
 import { EngineView, type OpenedFile } from './EngineView'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { exportInteractiveHtml } from './exportHtml'
-import { formatBytes, getInitialLanguage, getShellStrings, type Language } from './i18n'
+import { formatBytes, getInitialLanguage, getShellStrings, type Language, type ShellStrings } from './i18n'
+import { droppedFolder, ProjectError, selectedFolder } from './project'
 
 function App() {
   const [opened, setOpened] = useState<OpenedFile | null>(null)
@@ -31,8 +32,11 @@ function App() {
   const [dragging, setDragging] = useState(false)
   const [reading, setReading] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<keyof ShellStrings | ''>('')
+  const [ready, setReady] = useState<OpenedFile | null>(null)
+  const request = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const folderRef = useRef<HTMLInputElement>(null)
   const exportDialog = useRef<HTMLDialogElement>(null)
   const shellRef = useRef<HTMLElement>(null)
   const dragDepth = useRef(0)
@@ -58,43 +62,51 @@ function App() {
 
   const chooseFile = () => inputRef.current?.click()
 
-  const openFile = useCallback(async (file?: File) => {
-    if (!file) return
-    if (!/\.(pbix|pbit|pbip|zip)$/i.test(file.name)) {
-      setNotice(t.invalidType)
-      return
-    }
-    if (!file.size) {
-      setNotice(t.emptyFile)
-      return
-    }
+  const read = async (load: () => Promise<OpenedFile>) => {
+    const id = ++request.current
     setNotice('')
     setReading(true)
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      setOpened({ bytes, name: file.name, size: file.size })
-    } catch {
-      setNotice(t.readFailed)
+      const next = await load()
+      if (request.current !== id) return
+      setReady(null)
+      setOpened(next)
+    } catch (e) {
+      if (request.current === id) setNotice(e instanceof ProjectError ? e.code : 'readFailed')
     } finally {
-      setReading(false)
+      if (request.current === id) setReading(false)
     }
-  }, [t.invalidType, t.emptyFile, t.readFailed])
+  }
+
+  const openFile = (file?: File) => {
+    if (!file) return
+    if (/\.pbip$/i.test(file.name)) return setNotice('projectPointer')
+    if (!/\.(pbix|pbit|zip)$/i.test(file.name)) return setNotice('invalidType')
+    if (!file.size) return setNotice('emptyFile')
+    void read(async () => {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      return { bytes, name: file.name, size: file.size }
+    })
+  }
 
   const closeFile = useCallback(() => {
+    request.current++
+    setReading(false)
+    setReady(null)
     setOpened(null)
     setNotice('')
     if (document.fullscreenElement) void document.exitFullscreen()
   }, [])
 
   const exportHtml = async () => {
-    if (!opened || exporting) return
+    if (!opened || ready !== opened || reading || exporting) return
     setExporting(true)
     setNotice('')
     try {
       await exportInteractiveHtml(opened, language)
-      setNotice(t.exportReady)
+      setNotice('exportReady')
     } catch {
-      setNotice(t.exportFailed)
+      setNotice('exportFailed')
     } finally {
       setExporting(false)
     }
@@ -104,7 +116,10 @@ function App() {
     event.preventDefault()
     dragDepth.current = 0
     setDragging(false)
-    void openFile(event.dataTransfer.files[0])
+    if (reading) return
+    const entry = event.dataTransfer.items[0]?.webkitGetAsEntry?.()
+    if (entry?.isDirectory) void read(() => droppedFolder(entry as FileSystemDirectoryEntry))
+    else openFile(event.dataTransfer.files[0])
   }
 
   return (
@@ -116,6 +131,18 @@ function App() {
         accept=".pbix,.pbit,.pbip,.zip"
         onChange={(event) => {
           void openFile(event.target.files?.[0])
+          event.target.value = ''
+        }}
+      />
+
+      <input
+        ref={el => { folderRef.current = el; if (el) el.webkitdirectory = true }}
+        type="file"
+        hidden
+        aria-label={t.openProject}
+        onChange={event => {
+          const files = Array.from(event.target.files ?? [])
+          if (files.length) void read(() => selectedFolder(files))
           event.target.value = ''
         }}
       />
@@ -139,7 +166,7 @@ function App() {
           <LanguageSwitcher language={language} label={t.language} onChange={setLanguage} />
           {opened && (
             <>
-              <button className="button button-quiet export-button" type="button" onClick={() => exportDialog.current?.showModal()} disabled={exporting || reading} title={t.exportHtml} aria-label={t.exportHtml} aria-haspopup="dialog">
+              <button className="button button-quiet export-button" type="button" onClick={() => exportDialog.current?.showModal()} disabled={exporting || reading || ready !== opened} title={t.exportHtml} aria-label={t.exportHtml} aria-haspopup="dialog">
                 {exporting ? <LoaderCircle className="spin" size={17} /> : <Download size={17} />}
                 <span>{exporting ? t.exportingHtml : t.exportHtml}</span>
               </button>
@@ -173,8 +200,9 @@ function App() {
       )}
 
       {notice && (
-        <div className="notice" role="status">
-          <span>{notice}</span>
+        <div className="notice" role={notice === 'exportReady' ? 'status' : 'alert'}>
+          <span>{t[notice]}</span>
+          {notice === 'projectPointer' && <button type="button" className="folder-action" onClick={() => folderRef.current?.click()}>{t.openProject}</button>}
           <button type="button" onClick={() => setNotice('')} aria-label={t.dismissNotice}><X size={17} /></button>
         </div>
       )}
@@ -215,8 +243,11 @@ function App() {
 
             <div className="format-row" aria-label={t.formats}>
               <span>{t.supported}</span>
-              <b>.PBIX</b><b>.PBIT</b><b>.PBIP / ZIP</b>
+              <b>.PBIX</b><b>.PBIT</b><b>PBIP / ZIP</b>
             </div>
+            <button className="button button-secondary project-button" type="button" disabled={reading} onClick={() => folderRef.current?.click()}>
+              <FolderOpen size={17} aria-hidden="true" /> {t.openProject}
+            </button>
           </div>
 
           <aside className="capabilities" aria-label={t.capabilities}>
@@ -247,7 +278,7 @@ function App() {
           </footer>
         </section>
       ) : (
-        <EngineView opened={opened} language={language} workerFactory={workerFactory} />
+        <EngineView opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} />
       )}
     </main>
   )

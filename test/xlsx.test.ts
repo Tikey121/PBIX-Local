@@ -1,0 +1,46 @@
+import ExcelJS from 'exceljs';
+import { DateTime } from 'daxlang';
+import { expect, it } from 'vitest';
+import { EN } from '../src/strings.js';
+import { tableXlsx } from '../src/xlsx.js';
+
+async function exportBook(visual: string, filterSheet = 'Filters') {
+  const blob = await tableXlsx({
+    data: {
+      groups: [{ label: 'Date', ref: { table: 'Sales', column: 'Date' }, format: 'Short Date' }],
+      measures: [{ label: 'Value', role: 'Values', format: '$#,##0.00' }],
+      rows: [[new DateTime(45000), 0.125], [null, 1234.5], [null, 0.25], [null, 42]],
+      extra: {}, truncated: false,
+    },
+    order: ['Value', 'Date'], refOf: () => '',
+    formatOf: (_, row) => row[1] === 0.125 ? '0.0%' : row[1] === 0.25 ? 'Percent' : row[1] === 42 ? 'Fixed' : '$#,##0.00',
+    metadata: { source: 'test.pbix', page: 'Test', visual, filters: [], picks: [], truncated: false },
+    strings: { ...EN, exportFilterSheet: filterSheet },
+  });
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(Buffer.from(await blob.arrayBuffer()));
+  return book.worksheets;
+}
+
+it('preserves per-row formats, numeric values, dates and order after serialisation', async () => {
+  const [sheet] = await exportBook('Sales');
+  expect(sheet.getCell('A1').value).toBe('Value');
+  expect([2, 3, 4, 5].map(i => sheet.getCell('A' + i).numFmt)).toEqual(['0.0%', '$#,##0.00', '0.00%', '0.00']);
+  expect([2, 3, 4, 5].map(i => sheet.getCell('A' + i).value)).toEqual([0.125, 1234.5, 0.25, 42]);
+  expect(sheet.getCell('B2').numFmt).toBe('dd.mm.yyyy');
+  expect(sheet.getCell('B2').value).toEqual(new Date('2023-03-15T00:00:00Z'));
+  expect(sheet.getCell('B3').value).toBeNull();
+});
+
+it.each([
+  ['Filters', 'Filters'], ['filters', 'Filters'], ['Фильтры', 'Фильтры'],
+  ['History', 'Filters'], ["'Sale'", 'Filters'], ['[]:*?/\\', 'Filters'],
+  ['A'.repeat(30) + "'abc", 'Filters'], ['A'.repeat(30) + '🍞', 'Filters'],
+])('gives the visual %s a valid sheet name and keeps its original title', async (title, filterSheet) => {
+  const [table, info] = await exportBook(title, filterSheet);
+  expect(info.name).toBe(filterSheet);
+  expect(info.getCell('B3').value).toBe(title);
+  expect(table.name.toLowerCase()).not.toBe(filterSheet.toLowerCase());
+  expect(table.name).not.toMatch(/^history$|^'|'$|[\\/*?:[\]]|\uFFFD/i);
+  expect(table.name.length).toBeLessThanOrEqual(31);
+});

@@ -7,6 +7,7 @@ import { fillCalculated } from './fill.js';
 
 export interface PbixFile {
   model?: PbixModel; modelError?: string; report?: Report; queries: MQuery[];
+  reportError?: boolean;
   /** The data is on a server (a live connection). */
   live: boolean;
   /** A template or a project without its data cache: the tables have no rows. */
@@ -22,7 +23,7 @@ export function readPbix(bytes: Uint8Array): PbixFile {
   if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) throw new Protected('This file is protected by a sensitivity label (it is encrypted). Only Power BI, signed in with an account that may read it, can open it.');
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
     // A .pbip on its own only points to the folders beside it.
-    if (/"artifacts"\s*:/.test(new TextDecoder().decode(bytes.subarray(0, 4000)))) throw new Error('This .pbip file only points to the folders beside it. Open the whole project folder instead: drop the folder onto the window.');
+    if (/"artifacts"\s*:/.test(new TextDecoder().decode(bytes.subarray(0, 4000)))) throw new Error('A .pbip file is a reference. Open the whole project folder or a ZIP of the project.');
     throw new Error('This is not a Power BI file.');
   }
   let total = 0;
@@ -35,7 +36,7 @@ export function readPbix(bytes: Uint8Array): PbixFile {
   });
   const files = new Map(Object.entries(z));
   // A zipped Power BI project folder.
-  if ([...files.keys()].some(k => /(^|\/)[^/]+\.(Report|SemanticModel)\//.test(k) || /\.pbip$/i.test(k))) return readProject(files);
+  if ([...files.keys()].some(k => /\.(Report|SemanticModel)[\\/]|\.pbip$/i.test(k))) return readProject(files);
   return fromParts(files);
 }
 
@@ -48,7 +49,8 @@ function fromParts(files: Map<string, Uint8Array>, noData?: PbixFile['noData']):
   }
   out.live = !part && !schema && !out.model;
   if (out.noData && out.model && fillCalculated(out.model)) out.noData = undefined;
-  try { out.report = readReport(files); } catch { /* shown as having no pages */ }
+  try { out.report = readReport(files); } catch { out.reportError = true; }
+  if (!out.report && (files.has('Report/Layout') || files.has('Report/definition/report.json'))) out.reportError = true;
   if (out.model) {
     out.queries.push(...out.model.tables.filter(t => t.query).map(t => ({ name: t.name, text: t.query! })), ...out.model.expressions.map(e => ({ name: e.name, text: e.text })));
   }
@@ -63,19 +65,42 @@ function fromParts(files: Map<string, Uint8Array>, noData?: PbixFile['noData']):
  * Paths are relative to any folder above them.
  */
 export function readProject(files: Map<string, Uint8Array>): PbixFile {
-  const keys = [...files.keys()].map(k => k.replace(/\\/g, '/'));
-  const get = (k: string) => files.get(k) ?? files.get(k.replace(/\//g, '\\'));
-  const report = keys.find(k => /(^|\/)[^/]+\.Report\/definition\.pbir$/i.test(k))?.replace(/definition\.pbir$/i, '') ?? keys.find(k => /(^|\/)[^/]+\.Report\//i.test(k))?.replace(/(\.Report\/).*$/i, '$1');
-  // The report names its model; the first model folder otherwise.
+  const paths = new Map([...files.keys()].filter(k => !/[\\/]$/.test(k)).map(k => [k.replace(/\\/g, '/').replace(/^\.\/+/, ''), k]));
+  const keys = [...paths.keys()];
+  const get = (k: string) => files.get(paths.get(k) ?? k);
+  const dirs = (pattern: RegExp) => [...new Set(keys.flatMap(k => pattern.exec(k)?.[1] ?? []))];
+  const reports = dirs(/^(.*?\.Report\/)(?:definition\.pbir|(?:definition\/)?report\.json)$/i);
+  const models = dirs(/^(.*?\.SemanticModel\/)(?:model\.bim|\.pbi\/cache\.abf|definition\/.*\.tmdl)$/i);
+  const manifests = keys.filter(k => /\.pbip$/i.test(k));
+  if (manifests.length > 1) throw new Error('Select one PBIP project.');
+  let report = reports[0];
+  if (manifests.length) {
+    const manifest = manifests[0];
+    const artifacts = JSON.parse(decodeText(get(manifest)!).replace(/^\uFEFF/, '')).artifacts;
+    const refs = artifacts?.filter((a: { report?: { path?: string } }) => a.report?.path);
+    if (refs?.length !== 1) throw new Error('Select one PBIP report.');
+    const target = normalize(manifest.slice(0, manifest.lastIndexOf('/') + 1) + refs[0].report.path);
+    const selected = reports.find(dir => dir.toLowerCase() === target.toLowerCase());
+    if (!selected) throw new Error('Missing report folder.');
+    report = selected;
+  } else if (reports.length > 1) throw new Error('Select one PBIP report.');
+  // A connection-only report must not silently pick an unrelated local model.
   let modelDir: string | undefined;
+  let byConnection = false;
   if (report) {
     const pbir = get(`${report}definition.pbir`);
     const ref = pbir ? JSON.parse(decodeText(pbir).replace(/^﻿/, '') || '{}')?.datasetReference : undefined;
     const path = ref?.byPath?.path as string | undefined;
-    if (path) modelDir = normalize(`${report}${path}/`);
-    else if (ref?.byConnection) modelDir = undefined;
+    if (path) {
+      const target = normalize(report + path);
+      modelDir = models.find(dir => dir.toLowerCase() === target.toLowerCase());
+      if (!modelDir) throw new Error('Missing referenced semantic model.');
+    } else byConnection = !!ref?.byConnection;
   }
-  modelDir ??= keys.find(k => /(^|\/)[^/]+\.SemanticModel\//i.test(k))?.replace(/(\.SemanticModel\/).*$/i, '$1');
+  if (!modelDir && !byConnection) {
+    if (models.length > 1) throw new Error('Select one semantic model.');
+    modelDir = models[0];
+  }
   const parts = new Map<string, Uint8Array>();
   if (report) for (const k of keys) {
     if (!k.startsWith(report)) continue;
@@ -84,6 +109,9 @@ export function readProject(files: Map<string, Uint8Array>): PbixFile {
     else if (/^(definition|StaticResources|CustomVisuals)\//i.test(rest)) parts.set(`Report/${rest}`, b);
   }
   let noData: PbixFile['noData'];
+  if (report && !parts.has('Report/Layout') && !parts.has('Report/definition/report.json')) {
+    throw new Error('Missing report definition.');
+  }
   if (modelDir) {
     // The data cache Power BI Desktop keeps beside the project; without it the tables are empty.
     const cache = get(`${modelDir}.pbi/cache.abf`);
@@ -108,6 +136,6 @@ export function readProject(files: Map<string, Uint8Array>): PbixFile {
 
 function normalize(p: string): string {
   const out: string[] = [];
-  for (const s of p.split('/')) { if (s === '..') out.pop(); else if (s !== '.' && s !== '') out.push(s); }
+  for (const s of p.split(/[\\/]/)) { if (s === '..') out.pop(); else if (s !== '.' && s !== '') out.push(s); }
   return `${out.join('/')}/`;
 }

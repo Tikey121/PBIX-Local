@@ -1,6 +1,6 @@
 # Сторонние компоненты
 
-- **pbixview 0.0.8 (Tikey121)** — чтение PBIX/PBIT/PBIP, вычисления, интерактивный рендеринг, исправление порядка waterfall и форматированный XLSX-экспорт таблиц с текущими фильтрами. [Исходный проект](https://github.com/hikashop-nicolas/pbixview) распространяется по лицензии MIT. Доработанный движок расположен в `../src/`, лицензия и NOTICE — в `public/licenses/`.
+- **pbixview 0.0.9 (Tikey121)** — чтение PBIX/PBIT/PBIP, вычисления, интерактивный рендеринг, исправление порядка waterfall и форматированный XLSX-экспорт таблиц с текущими фильтрами. [Исходный проект](https://github.com/hikashop-nicolas/pbixview) распространяется по лицензии MIT. Доработанный движок расположен в `../src/`, лицензия и NOTICE — в `public/licenses/`.
 - **ExcelJS 4.4.0** — создание XLSX-книг в браузере без сервера. Источник: https://github.com/exceljs/exceljs. Лицензия MIT сохранена в `public/licenses/`.
 - **daxlang** — вычисления DAX, подключается pbixview. Источник: https://github.com/hikashop-nicolas/daxlang.
 - **Electron** — оболочка переносимого Windows-приложения и Chromium runtime. Лицензии Electron и Chromium включаются в переносимый ZIP.

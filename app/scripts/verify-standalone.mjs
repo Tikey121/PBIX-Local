@@ -46,6 +46,8 @@ await page.screenshot({ path: path.join(root, 'test-output', 'standalone-filtere
 
 await page.getByRole('button', { name: 'RU', exact: true }).click()
 await page.getByRole('tab', { name: 'Отчёт', exact: true }).waitFor({ timeout: 60_000 })
+await page.getByText('$15.7M', { exact: true }).waitFor({ timeout: 15000 })
+if (await page.getByText('$22.1M', { exact: true }).count()) throw new Error('Selection reset on language change')
 await page.getByRole('tab', { name: 'Данные', exact: true }).click()
 await page.locator('.pv-table').first().waitFor({ timeout: 30_000 })
 const russianData = await page.getByRole('tab', { name: 'Данные', exact: true }).getAttribute('aria-selected')
