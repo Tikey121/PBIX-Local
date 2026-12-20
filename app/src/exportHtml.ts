@@ -18,12 +18,12 @@ function safeJsonString(value: string) {
     .replace(/\u2029/g, '\\u2029')
 }
 
-export async function exportInteractiveHtml(opened: OpenedFile, language: Language, task: ReturnType<typeof beginExport>) {
+export async function exportInteractiveHtml(opened: OpenedFile, language: Language, task: ReturnType<typeof beginExport>, state?: string) {
   const { default: template } = await import('./assets/export-template.html?raw')
   const parts = template.split('%%PBIX_BASE64%%')
   if (parts.length !== 2) throw new Error('Invalid HTML template')
   const prepare = (part: string) => part.replaceAll('%%PBIX_LANGUAGE%%', language)
-    .replaceAll('%%PBIX_NAME%%', () => safeJsonString(opened.name))
+    .replace(/%%PBIX_NAME%%|%%VIEW_STATE%%/g, token => token === '%%PBIX_NAME%%' ? safeJsonString(opened.name) : state ? safeJsonString(state) : 'null')
   const chunks: BlobPart[] = [prepare(parts[0])]
   // Multiples of three allow concatenation of independently encoded blocks.
   const block = 3 * 128 * 1024

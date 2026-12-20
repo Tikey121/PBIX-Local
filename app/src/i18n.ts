@@ -3,6 +3,7 @@ import type { Strings } from 'pbixview'
 export type Language = 'ru' | 'en'
 
 export const RU: Partial<Strings> = {
+  exportMatrix: 'Выгрузить видимые строки матрицы',
   cancelExport: 'Отменить экспорт',
   layoutUnavailable: 'Не удалось прочитать макет отчёта. Данные доступны, экспорт HTML отключён.',
   protectedFile: 'Файл зашифрован. Откройте его в Power BI с учётной записью, у которой есть доступ.',
@@ -129,7 +130,8 @@ const shell = {
     openAnother: 'Открыть другой',
     exportHtml: 'Экспорт HTML',
     confirmTitle: 'Сохранить весь отчёт?',
-    confirmWarning: 'В HTML попадёт полный исходный файл, включая строки, скрытые фильтрами и срезами. Текущий выбор не сохранится.',
+    confirmWarning: 'В HTML попадёт полный исходный файл, включая строки, скрытые фильтрами и срезами. Начальный вид не ограничивает доступ к данным.',
+    saveState: 'Открывать на текущей странице с выбранными фильтрами и масштабом',
     confirmPrivacy: 'Данные не шифруются. Передавайте HTML только тем, кому разрешён доступ ко всему отчёту.',
     confirmSave: 'Сохранить HTML',
     exportingHtml: 'Подготовка HTML…',
@@ -197,7 +199,8 @@ const shell = {
     openAnother: 'Open another',
     exportHtml: 'Export HTML',
     confirmTitle: 'Save the entire report?',
-    confirmWarning: 'The HTML will contain the complete source file, including rows hidden by filters and slicers. Your current selection will not be saved.',
+    confirmWarning: 'The HTML will contain the complete source file, including rows hidden by filters and slicers. The initial view does not restrict access.',
+    saveState: 'Start on this page with the current filters and zoom',
     confirmPrivacy: 'The data is unencrypted. Share the HTML only with people who can access the entire report.',
     confirmSave: 'Save HTML',
     exportingHtml: 'Preparing HTML…',

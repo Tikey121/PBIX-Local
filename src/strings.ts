@@ -1,4 +1,5 @@
 export const EN = {
+  exportMatrix: 'Export visible matrix rows',
   cancelExport: 'Cancel export',
   layoutUnavailable: 'The report layout could not be read. Data is available, but HTML export is disabled.',
   protectedFile: 'This file is encrypted. Open it in Power BI with an authorised account.',
@@ -24,6 +25,7 @@ export const EN = {
 };
 export type Strings = typeof EN;
 export const FR: Strings = {
+  exportMatrix: 'Exporter les lignes visibles de la matrice',
   cancelExport: 'Annuler l’export',
   layoutUnavailable: 'La mise en page est illisible. Les données restent disponibles, mais l’export HTML est désactivé.',
   protectedFile: 'Ce fichier est chiffré. Ouvrez-le dans Power BI avec un compte autorisé.',

@@ -9,7 +9,7 @@
   <body>
     <div id="root"></div>
     <script>
-      window.__PBIX_EXPORT__ = { name: %%PBIX_NAME%%, language: '%%PBIX_LANGUAGE%%' };
+      window.__PBIX_EXPORT__ = { name: %%PBIX_NAME%%, language: '%%PBIX_LANGUAGE%%', state: %%VIEW_STATE%% };
     </script>
     <script id="pbix-report-data" type="application/octet-stream">%%PBIX_BASE64%%</script>
     <script type="module" src="/src/exportViewer.tsx"></script>

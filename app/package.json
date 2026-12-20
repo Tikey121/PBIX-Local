@@ -1,7 +1,7 @@
 {
   "name": "pbix-local",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Автономный интерактивный просмотрщик Power BI PBIX — Tikey121",
   "author": "Tikey121",
   "type": "module",
@@ -93,7 +93,10 @@
     "appId": "local.tikey.pbixviewer",
     "productName": "PBIX Local",
     "asar": true,
-    "electronLanguages": ["en-US", "ru"],
+    "electronLanguages": [
+      "en-US",
+      "ru"
+    ],
     "files": [
       "dist/**/*",
       "electron/main.cjs",

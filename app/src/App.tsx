@@ -40,6 +40,8 @@ function App() {
   const inputRef = useRef<HTMLInputElement>(null)
   const folderRef = useRef<HTMLInputElement>(null)
   const exportDialog = useRef<HTMLDialogElement>(null)
+  const stateRef = useRef<(() => string) | null>(null)
+  const saveState = useRef<HTMLInputElement>(null)
   const shellRef = useRef<HTMLElement>(null)
   const dragDepth = useRef(0)
   const workerFactory = useCallback(() => new PbixWorker(), [])
@@ -108,7 +110,7 @@ function App() {
     setExporting(true)
     setNotice('')
     try {
-      await exportInteractiveHtml(opened, language, task)
+      await exportInteractiveHtml(opened, language, task, saveState.current?.checked ? stateRef.current?.() : undefined)
       setNotice('exportReady')
     } catch {
       if (!task.signal.aborted) setNotice('exportFailed')
@@ -196,8 +198,9 @@ function App() {
           <p id="export-warning">{t.confirmWarning}</p>
           <p id="export-privacy">{t.confirmPrivacy}</p>
           <div className="dialog-hosts">{opened.name}</div>
+          <label className="save-state"><input type="checkbox" defaultChecked ref={saveState} />{t.saveState}</label>
           <div className="dialog-actions">
-            <button className="button button-secondary" type="button" onClick={() => exportDialog.current?.close()}>{t.cancel}</button>
+            <button className="button button-secondary" type="button" autoFocus onClick={() => exportDialog.current?.close()}>{t.cancel}</button>
             <button className="button button-primary" type="button" onClick={() => {
               exportDialog.current?.close()
               void exportHtml()
@@ -285,7 +288,7 @@ function App() {
           </footer>
         </section>
       ) : (
-        <EngineView opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} />
+        <EngineView opened={opened} language={language} workerFactory={workerFactory} onReady={setReady} stateRef={stateRef} />
       )}
     </main>
   )

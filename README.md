@@ -2,9 +2,9 @@
 
 [English](#english) | [Русский](#russian)
 
-**Исходники 1.3.0** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
+**Исходники 1.4.0** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
 
-**1.3.0 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
+**1.4.0 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
 
 From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix app ci`, then `npm run build:app` or `npm run dist:win` on Windows. Run `npm test` for the engine tests.
 
@@ -15,12 +15,12 @@ From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix ap
 
 The idea behind PBIX Local came from strict corporate restrictions on downloading and installing software. A viewer was needed that requires no installation and can save an interactive report as a **local standalone HTML file** — a single file that works without a server or additional components.
 
-![Version 1.3.0-offline](https://img.shields.io/badge/version-1.3.0--offline-d9df45)
+![Version 1.4.0-offline](https://img.shields.io/badge/version-1.4.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![MIT license](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- en-release -->
-**1.3.0** adds progress and cancellation for XLSX, CSV and HTML. The workbook writer compresses rows in batches and the HTML template loads on demand. A synthetic test with 52,268 rows and five columns reduced peak process memory from 492 to 110 MiB and write time from 1.40 to 0.22 seconds, excluding query time.
+**1.4.0** can save the page, slicers, selections, bookmark, zoom and expanded matrix rows in standalone HTML. Clear the checkbox to open the original view. Matrix export includes displayed levels and calculated totals. Report titles, fonts, backgrounds, borders and images now respect more layout settings.
 <!-- end -->
 
 ### Features
@@ -51,9 +51,9 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 
 ### Quick start
 
-1. Open the [1.3.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.3.0-offline).
-2. Download `PBIX-Local-1.3.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.3.0-portable.exe`.
-3. Run `PBIX-Local-1.3.0-portable.exe`.
+1. Open the [1.4.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.4.0-offline).
+2. Download `PBIX-Local-1.4.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-1.4.0-portable.exe`.
+3. Run `PBIX-Local-1.4.0-portable.exe`.
 4. Click **Open file** or drag a PBIX file into the application window.
 
 For PBIP, choose **Open PBIP folder** or drop a single project folder onto the welcome screen. A `.pbip` file only points to the project resources. Include the `.Report` and local `.SemanticModel` directories, or open a ZIP with the same structure. Try the [Harbor Bakery example](examples/Harbor%20Bakery).
@@ -65,7 +65,7 @@ No installation is required. Windows SmartScreen may display a warning because t
 In PowerShell, run the following command in the folder containing the downloaded files:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.3.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.4.0-portable.exe -Algorithm SHA256
 ```
 
 Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt).
@@ -78,11 +78,11 @@ On a standard report table, click **Excel**. The XLSX file contains rows with th
 
 Excel export preserves dynamic cell formats and handles reserved or duplicate worksheet names. The viewer applies AND conditions across columns and lists each field separately. If it detects an unapplied table filter, such as a multi-column OR, it stops the export and explains why.
 
-Matrices (`pivotTable`) cannot currently be exported with this button.
+Matrix export includes expanded rows and calculated totals. Collapsed descendants are excluded.
 
 #### Standalone HTML
 
-Click **Export HTML** and confirm that you want to save the **complete PBIX dataset**. The HTML includes rows hidden by the current filters. It does not preserve the current selection, encrypt the file or anonymise the data. Protect it the same way as the original report.
+Click **Export HTML** and confirm that you want to save the **complete PBIX dataset**. The HTML includes rows hidden by the current filters. You can save the current view as the starting point. Data is unencrypted. Protect it the same way as the original report.
 
 ### Privacy and limitations
 
@@ -96,8 +96,8 @@ Click **Export HTML** and confirm that you want to save the **complete PBIX data
 
 | File | Purpose | Size |
 | --- | --- | ---: |
-| `PBIX-Local-1.3.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.3 MB |
-| `PBIX-Local-1.3.0-portable.exe` | Portable application only | 104.6 MB |
+| `PBIX-Local-1.4.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.3 MB |
+| `PBIX-Local-1.4.0-portable.exe` | Portable application only | 104.6 MB |
 
 The release package does not include source code, PBIX files, or test data.
 
@@ -114,12 +114,12 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 Идея PBIX Local возникла в условиях жёстких корпоративных ограничений на скачивание и установку программного обеспечения. Понадобился просмотрщик, который не требует установки и позволяет сохранить интерактивный отчёт в **локальный автономный HTML** — одним файлом, без сервера и дополнительных компонентов.
 
-![Версия 1.3.0-offline](https://img.shields.io/badge/version-1.3.0--offline-d9df45)
+![Версия 1.4.0-offline](https://img.shields.io/badge/version-1.4.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![Лицензия MIT](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- ru-release -->
-**1.3.0** добавляет прогресс и отмену XLSX, CSV и HTML. Строки XLSX записываются порциями, шаблон HTML загружается только при экспорте. На синтетических 52 268 строках × 5 столбцов время записи в Node.js снизилось с 1,40 до 0,22 с, пик памяти процесса — с 492 до 110 МиБ. Расчёт модели в замер не входит. Для повторения выполните `node scripts/bench-xlsx.mjs 52268` после сборки.
+**1.4.0** позволяет сохранить текущие страницу, срезы, выделения, закладку, масштаб и раскрытие матриц при экспорте HTML. Снимите флажок, чтобы открыть отчёт в исходном виде. Excel для матриц выгружает показанные уровни и вычисленные итоги. Улучшен перенос шрифтов, заголовков, фона, границ и иллюстраций.
 <!-- end -->
 
 ### Возможности
@@ -150,9 +150,9 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 ### Быстрый запуск
 
-1. Откройте [релиз 1.3.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.3.0-offline).
-2. Скачайте `PBIX-Local-1.3.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.3.0-portable.exe`.
-3. Запустите `PBIX-Local-1.3.0-portable.exe`.
+1. Откройте [релиз 1.4.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v1.4.0-offline).
+2. Скачайте `PBIX-Local-1.4.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-1.4.0-portable.exe`.
+3. Запустите `PBIX-Local-1.4.0-portable.exe`.
 4. Нажмите **«Открыть файл»** или перетащите PBIX в окно программы.
 
 Для PBIP нажмите **«Открыть папку PBIP»** или перетащите папку одного проекта на стартовый экран. Файл `.pbip` содержит только ссылки. Выберите папку с каталогами `.Report` и локальной модели `.SemanticModel` либо откройте ZIP с той же структурой. Для проверки подойдёт [пример Harbor Bakery](examples/Harbor%20Bakery).
@@ -164,7 +164,7 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 В PowerShell выполните в папке с загруженными файлами:
 
 ```powershell
-Get-FileHash .\PBIX-Local-1.3.0-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-1.4.0-portable.exe -Algorithm SHA256
 ```
 
 Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt).
@@ -177,11 +177,11 @@ Get-FileHash .\PBIX-Local-1.3.0-portable.exe -Algorithm SHA256
 
 Экспорт сохраняет индивидуальные форматы ячеек и обрабатывает совпадающие и зарезервированные имена листов. Просмотрщик применяет условия AND по разным столбцам и перечисляет поля по отдельности. Если он обнаружит пропущенный фильтр таблицы, например OR между разными столбцами, то остановит экспорт и объяснит причину.
 
-Матрицы (`pivotTable`) этой кнопкой пока не экспортируются.
+В Excel попадают раскрытые строки матрицы и вычисленные итоги. Свёрнутые дочерние строки исключаются.
 
 #### Автономный HTML
 
-Нажмите **«Экспорт HTML»** и подтвердите сохранение **полного набора данных PBIX**. HTML включает строки, скрытые текущими фильтрами. Текущий выбор не сохраняется. Данные не шифруются и не обезличиваются. Защищайте его так же, как исходный отчёт.
+Нажмите **«Экспорт HTML»** и подтвердите сохранение **полного набора данных PBIX**. HTML включает строки, скрытые текущими фильтрами. Текущий вид можно сохранить как начальный. Данные не шифруются и не обезличиваются. Защищайте его так же, как исходный отчёт.
 
 ### Приватность и ограничения
 
@@ -195,8 +195,8 @@ Get-FileHash .\PBIX-Local-1.3.0-portable.exe -Algorithm SHA256
 
 | Файл | Назначение | Размер |
 | --- | --- | ---: |
-| `PBIX-Local-1.3.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,3 МБ |
-| `PBIX-Local-1.3.0-portable.exe` | Только переносимое приложение | 104,6 МБ |
+| `PBIX-Local-1.4.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,3 МБ |
+| `PBIX-Local-1.4.0-portable.exe` | Только переносимое приложение | 104,6 МБ |
 
 Исходный код, PBIX-файлы и тестовые данные в этот пакет не входят.
 

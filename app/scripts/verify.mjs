@@ -77,7 +77,7 @@ async function confirmHtml(page, lang, target) {
   await trigger.click()
   await dialog.waitFor()
   assert.match(await dialog.innerText(), lang === 'ru' ? /полный исходный файл/ : /complete source file/)
-  assert.ok(await cancel.evaluate(el => el === document.activeElement))
+  assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)))
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
   await trigger.click()
@@ -85,13 +85,42 @@ async function confirmHtml(page, lang, target) {
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(downloads, 0)
   await trigger.click()
+  await dialog.locator('input[type=checkbox]').setChecked(lang !== 'en')
   await download(page, dialog.getByRole('button', { name: lang === 'ru' ? 'Сохранить HTML' : 'Save HTML' }), target)
   assert.equal(downloads, 1)
   page.off('download', count)
   console.log(lang, 'escape/cancel/confirm OK')
 }
 
+async function verifyMatrix(page, prefix) {
+  const matrix = page.locator('.pv-matrix')
+  const expander = matrix.locator('.pv-exp').first()
+  const read = async count => {
+    const target = path.join(out, prefix + '-matrix-' + count + '.xlsx')
+    await download(page, page.locator('.pv-matrix-export'), target)
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.readFile(target)
+    const sheet = wb.worksheets[0]
+    assert.equal(sheet.rowCount, count + 1)
+    assert.equal(sheet.getCell('A2').value, 'Bikes')
+    assert.equal(Math.round(sheet.getCell('B2').value), 22417420)
+    assert.equal(Math.round(sheet.getCell('B' + sheet.rowCount).value), 27921671)
+    assert.equal(sheet.getSheetValues().some(row => String(row[1]).includes('Warehouse')), count === 8)
+  }
+  if (prefix !== 'offline') {
+    await page.locator('input[accept]').setInputFiles(sample('adventure-works'))
+    await expander.click()
+  }
+  await matrix.getByText('Warehouse',{exact:true}).waitFor()
+  await read(8)
+  if (prefix !== 'offline') await confirmHtml(page, 'ru', path.join(out,prefix+'-matrix.html'))
+  await expander.click()
+  await read(5)
+  console.log(prefix,'matrix expansion, numeric values and totals OK')
+}
+
 export async function verifyTables(page, prefix) {
+  await verifyMatrix(page,prefix)
   await open(page, sample('supply-chain'))
   let cancelledDownloads = 0
   const onDownload = () => cancelledDownloads++
@@ -166,6 +195,13 @@ async function verify() {
     await page.locator('.pv-progress').waitFor({ state: 'detached' })
     assert.equal(interrupted, 0)
     page.off('download',onDownload)
+    const snapshot = path.join(out,'store-selected.html')
+    await page.locator('.export-button').click()
+    await download(page,page.locator('dialog .button-primary'),snapshot)
+    const saved = await create(true)
+    await saved.goto(pathToFileURL(snapshot).href)
+    await saved.getByText('$15.7M',{exact:true}).waitFor()
+    await saved.close()
     const store = path.join(out, 'store-sales-interactive.html')
     await confirmHtml(page, 'en', store)
     assert.ok(fs.readFileSync(store, 'utf8').includes(fs.readFileSync(sample('store-sales')).toString('base64')))
@@ -174,6 +210,8 @@ async function verify() {
     const offline = await create(true)
     await offline.goto(pathToFileURL(file).href)
     await workbook(offline, 970, 'offline-and')
+    await offline.goto(pathToFileURL(path.join(out,'app-matrix.html')).href)
+    await verifyMatrix(offline,'offline')
     assert.deepEqual(errors, [])
     console.log('No unexpected HTTP requests or browser errors')
   } finally {

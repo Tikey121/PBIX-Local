@@ -17,9 +17,11 @@ import { beginExport } from './progress.js';
 import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
-import { tableXlsx, type XlsxFilter } from './xlsx.js';
+import { Workbook, cell } from './workbook.js';
+import { tableXlsx, sheetName, color, excelFormat, excelValue, type XlsxFilter } from './xlsx.js';
 
 export interface PbixViewOptions {
+  initialState?: string;
   /** Called only after the viewer has opened a usable file. */
   onReady?: () => void;
   language?: string;
@@ -36,6 +38,7 @@ export interface PbixViewOptions {
   onFullscreen?: () => void;
 }
 export interface PbixViewHandle {
+  reportState(): string;
   setLanguage(language: string, i18n?: Partial<Strings>): void;
   destroy(): void;
   setReadingMode(on: boolean): void;
@@ -114,6 +117,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
     }).catch(e => { if (!gone) showError(e); });
   }, 30);
   return {
+    reportState: () => view.reportState(),
     setLanguage(language, i18n) {
       config.language = language;
       Object.assign(s, dictionary(language, i18n));
@@ -194,9 +198,37 @@ class View {
   translate = () => {};
   private focused?: { v: Visual; page: Page; title?: string };
   private tableState?: { table: PbixTable; sorted: number; desc: boolean };
+  private expanded = new Set<string>();
+
+  /** Report navigation only. Never serialise role impersonation, expressions or permissions. */
+  reportState() {
+    return JSON.stringify({
+      page: this.file.report?.pages[this.page]?.name, zoom: this.zoom, bookmark: this.mark?.name,
+      picks: [...this.picks], sources: [...this.pickFrom], drill: [...this.drill],
+      text: [...this.typed], expanded: [...this.expanded],
+    }, (_, value) => value instanceof DateTime ? { dateSerial: value.v } : value);
+  }
+
+  private restoreState(raw: string) {
+    const state = JSON.parse(raw, (_, v) => typeof v?.dateSerial === 'number' ? new DateTime(v.dateSerial) : v);
+    const report = this.file.report;
+    if (!report) return;
+    const index = report.pages.findIndex(p => p.name === state.page);
+    if (index < 0) return;
+    this.page = index;
+    this.pageSeen = state.page;
+    this.mark = report.bookmarks.find(x => x.name === state.bookmark);
+    this.picks = new Map(state.picks);
+    this.pickFrom = new Map(state.sources);
+    this.drill = new Map(state.drill);
+    this.typed = new Map(state.text);
+    this.expanded = new Set(state.expanded);
+    if (Number.isFinite(state.zoom)) this.setZoom(state.zoom);
+  }
 
   open(file: PbixFile, worker?: Worker) {
     this.file = file;
+    if (this.o.initialState) this.restoreState(this.o.initialState);
     if (file.model) try { this.binding = new Binding(file.model); } catch (e) { file.modelError = (e as Error).message; }
     const b = this.binding;
     if (b && worker) this.remote = b.remote = new Remote(worker, () => b.engine); else worker?.terminate();
@@ -572,11 +604,33 @@ class View {
       if (!plain && (p.background || on === false)) box.classList.add('pv-flat');
       if (typeof bg === 'string' && on !== false && /^#[0-9a-f]{6}$/i.test(bg)) { box.style.background = bg; box.style.color = dark(bg) ? '#fff' : '#222'; }
       else if (narrow && plain && v.type !== 'image') { const c = under(k); if (c) { box.style.background = c; box.style.padding = '4px 8px'; box.style.borderRadius = '3px'; } }
+      const opacity = 100 - Number(lit(v.container?.background?.[0]?.properties?.transparency) ?? 0);
+      if (bg && on !== false && opacity >= 0 && opacity < 100) box.style.backgroundColor = `color-mix(in srgb, ${bg} ${opacity}%, transparent)`;
+      const border = v.container?.border?.[0]?.properties;
+      if (lit(border?.show) === true) {
+        box.style.border = '1px solid ' + (paintOf(border.color,this.colors()) || '#777');
+        box.style.borderRadius = Number(lit(border.radius) ?? 0) * scale + 'px';
+      } else if (lit(border?.show) === false) box.style.border = 'none';
       box.dataset.vid = v.id;
       canvas.append(box);
       let bh = ht;
       const title = v.titleShown === false ? undefined : v.titleExpr ? ' ' : v.title ?? (TITLED.test(v.type) ? autoTitle(v) : undefined);
-      if (title && !plain) { box.append(h('div', { class: 'pv-title' }, title)); bh -= 24; }
+      if (title && !plain) {
+        const heading = h('div', { class: 'pv-title' }, title);
+        const style = v.container?.title?.[0]?.properties;
+        const size = Number(lit(style?.fontSize));
+        const px = size > 0 ? Math.max(8, size * scale * 4 / 3) : 13;
+        heading.style.fontSize = px + 'px';
+        heading.style.lineHeight = Math.ceil(px * 1.32) + 'px';
+        heading.style.color = paintOf(style?.fontColor, this.colors()) ?? '';
+        heading.style.backgroundColor = paintOf(style?.background, this.colors()) ?? '';
+        const alignment = String(lit(style?.alignment) ?? '').toLowerCase();
+        if (['center','right','left'].includes(alignment)) heading.style.textAlign = alignment;
+        const family = lit(style?.fontFamily);
+        if (typeof family === 'string') heading.style.fontFamily = family;
+        box.append(heading);
+        bh -= Math.ceil(px * 1.32) + 6;
+      }
       if (!plain && !/card|kpi|slicer/i.test(v.type)) {
         const f = h('button', { type: 'button', class: 'pv-focusbtn', title: this.s.focus, 'aria-label': this.s.focus, onclick: (e: Event) => { e.stopPropagation(); this.focusOn(v, p, title); } });
         f.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>';
@@ -749,7 +803,9 @@ class View {
           const span = h('span', {}, typeof r.value === 'object' && r.value ? this.liveText(v, r.value, page) : String(r.value ?? '')), st = r.textStyle ?? {};
           const size = /^([\d.]+)(pt|px)$/.exec(st.fontSize ?? '');
           if (size) span.style.fontSize = `${Number(size[1]) * (size[2] === 'pt' ? 1.333 : 1) * Math.min(1, scale)}px`;
-          if (/bold/i.test(st.fontWeight ?? '')) span.style.fontWeight = '600';
+          if (typeof st.fontFamily === 'string') span.style.fontFamily = st.fontFamily;
+          if (/bold/i.test(st.fontWeight ?? '')) span.style.fontWeight = '700';
+          if (st.textDecoration === 'underline') span.style.textDecoration = 'underline';
           if (st.fontStyle === 'italic') span.style.fontStyle = 'italic';
           if (/^#[0-9a-f]{6}$/i.test(st.color ?? '')) span.style.color = st.color;
           line.append(span);
@@ -761,7 +817,12 @@ class View {
     if (v.type === 'image') {
       const u = v.objects?.general?.[0]?.properties?.imageUrl?.expr, name = u?.ResourcePackageItem?.ItemName;
       const url = name && this.image(name), web = lit(u);
-      if (url) box.append(h('img', { src: url, class: 'pv-img', alt: String(u.ResourcePackageItem.PackageName === 'RegisteredResources' ? '' : name) }));
+      if (url) {
+        const img = h('img', { src: url, class: 'pv-img', alt: String(u.ResourcePackageItem.PackageName === 'RegisteredResources' ? '' : name) });
+        const fit = String(lit(v.objects?.general?.[0]?.properties?.imageFit) ?? '').toLowerCase();
+        img.style.objectFit = fit === 'fill' ? 'cover' : fit === 'normal' ? 'none' : fit === 'stretch' ? 'fill' : 'contain';
+        box.append(img);
+      }
       else if (typeof web === 'string' && /^https:\/\//i.test(web)) box.append(this.webImage(web, 'pv-img'));
       return;
     }
@@ -769,6 +830,13 @@ class View {
       const c = hex(v.objects?.fill, this.colors()) ?? hex(v.objects?.line, this.colors());
       const f = v.objects?.fill?.find((x: Json) => x.properties?.show), off = f && lit(f.properties.show) === false;
       if (c && !off) { box.style.background = c; box.classList.add('pv-shape'); }
+      const type = String(lit(v.objects?.general?.[0]?.properties?.shapeType) ?? '').toLowerCase();
+      if (type === 'ellipse' || type === 'circle') box.style.borderRadius = '50%';
+      if (type === 'triangle') box.style.clipPath = 'polygon(50% 0,100% 100%,0 100%)';
+      const line = v.objects?.line?.[0]?.properties;
+      if (line && lit(line.show) !== false && Number(lit(line.transparency)) !== 100 && paintOf(line.lineColor,this.colors())) {
+        box.style.border = Math.max(1, Number(lit(line.weight) ?? 1) * scale) + 'px solid ' + paintOf(line.lineColor,this.colors());
+      }
       const t = textOf(v);
       if (t) { box.append(t); if (c) box.style.color = dark(c) ? '#fff' : '#222'; }
       return;
@@ -1239,7 +1307,7 @@ class View {
         box.append(h('div', { class: 'pv-tabletools' }, button), this.grid(d, proj.map(x => x.label), this.painter(rules, d, d.extra, ref => heads.indexOf(ref)), refOf));
         return done(d);
       }
-      case 'pivotTable': return this.matrix(v, box, ctx, after);
+      case 'pivotTable': return this.matrix(v, box, ctx, after, applied);
       case 'pieChart': case 'donutChart': case 'treemap': case 'funnel': {
         const pr = this.pointRules(v), by = v.type === 'treemap' ? ['Group'] : ['Category'], d = b.data(v, by.concat('Series').slice(0, v.roles[by[0]]?.length ? 1 : 2), ['Y', 'Values'], ctx, after, { levels: 1, max: 1000, extra: pr.extra });
         if (failed(d)) return done(d);
@@ -1706,12 +1774,21 @@ class View {
       h('tbody', {}, ...d.rows.slice(0, 500).map(r => h('tr', {}, ...heads.map(x => { const td = this.cell(r[x.i], x.i >= d.groups.length ? this.fmtOf(d, x.i - d.groups.length, r) : x.f, x.cat); paint?.(td, refOf?.(x.label) ?? '', r, x.i); return td; }))))));
   }
 
-  private matrix(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[]) {
+  private matrix(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[], applied: VisualFilters) {
+    const cells = new WeakMap<HTMLElement,{ value: Value; format?: string }>();
+    const matrixCell = (value: Value, format?: string) => {
+      const td = this.cell(value, format);
+      cells.set(td, { value, format });
+      return td;
+    };
+    let pending = 0, invalid = applied.missed > 0;
+    const validate = (d: Data & {missed: number}) => { if (d.missed || d.measures.some(m => m.error)) invalid = true; };
     const b = this.binding!, rowFields = (v.roles.Rows ?? []).filter(p => b.columnOf(p.field)), one = (n: number): Visual => ({ ...v, roles: { ...v.roles, Rows: rowFields.slice(0, n), Columns: (v.roles.Columns ?? []).slice(0, 1) } });
     const hasCols = (v.roles.Columns ?? []).some(p => b.columnOf(p.field));
     const rules = this.cellRules(v), vals = v.roles.Values ?? [];
     const load = (n: number, c: Ctx) => b.data(one(n), hasCols ? ['Rows', 'Columns'] : ['Rows'], ['Values'], c, after, { max: 4000, extra: rules.extra });
     const top = load(1, ctx), k = top.groups.length, m = top.measures.length, colAt = hasCols ? k - 1 : -1;
+    validate(top);
     if (!top.rows.length) return this.empty(box, top);
     const cols: Value[] = hasCols ? [...new Map(top.rows.map(r => [show(r[colAt]), r[colAt]])).values()].sort(b.sorter(top.groups[colAt].ref)).slice(0, 60) : [null];
     const table = h('table', { class: 'pv-table pv-matrix' }), head = h('thead'), body = h('tbody');
@@ -1720,36 +1797,46 @@ class View {
     // Child rows of each opened row; closing a row hides its grandchildren too.
     const under = new WeakMap<Element, { kids: Element[]; btn: Element }>();
     const showKids = (tr: Element, on: boolean) => { const u = under.get(tr); if (u) for (const n of u.kids) { (n as HTMLElement).hidden = !on; showKids(n, on && under.get(n)?.btn.getAttribute('aria-expanded') === 'true'); } };
-    const addRows = (d: Data, depth: number, before: Node | null, path: Value[]) => {
+    const addRows = (d: typeof top, depth: number, before: Node | null, path: Value[]) => {
+      validate(d);
       const gi = depth, kk = d.groups.length, ci = hasCols ? kk - 1 : -1, rows = new Map<string, { v: Value; cells: Map<string, Value[]> }>();
-      const refs = d.measures.map(x => vals.find(p => p.label === x.label)?.ref ?? ''), paint = this.painter(rules, d, (d as Data & { extra: Record<string, number> }).extra ?? {}, ref => { const i = refs.indexOf(ref); return i < 0 ? -1 : kk + i; });
+      const refs = d.measures.map(x => vals.find(p => p.label === x.label)?.ref ?? ''), paint = this.painter(rules, d, d.extra, ref => { const i = refs.indexOf(ref); return i < 0 ? -1 : kk + i; });
       for (const r of d.rows) { const l = show(r[gi], d.groups[gi]?.format); let x = rows.get(l); if (!x) rows.set(l, (x = { v: r[gi], cells: new Map() })); x.cells.set(hasCols ? show(r[ci]) : '', r); }
       const list = [...rows.values()];
       const f = v.sort[0], mi = f ? d.measures.findIndex(x => (v.roles.Values ?? []).some(p => p.label === x.label && JSON.stringify(p.field) === JSON.stringify(f.field))) : -1;
-      if (mi >= 0 && !hasCols) list.sort((x, y) => compare([...x.cells.values()][0][mi], [...y.cells.values()][0][mi]) * (f.desc ? -1 : 1)); else if (d.groups[gi]) list.sort((x, y) => b.sorter(d.groups[gi].ref)(x.v, y.v));
+      if (mi >= 0 && !hasCols) list.sort((x, y) => compare([...x.cells.values()][0][kk + mi], [...y.cells.values()][0][kk + mi]) * (f.desc ? -1 : 1)); else if (d.groups[gi]) list.sort((x, y) => b.sorter(d.groups[gi].ref)(x.v, y.v));
       for (const x of list.slice(0, 500)) {
         const th = h('th', { scope: 'row' }), tr = h('tr', {}, th);
         th.style.paddingLeft = `${6 + depth * 16}px`;
         if (depth + 1 < rowFields.length) {
+          const branch = JSON.stringify([this.pageSeen, v.id, ...path, x.v]);
           let kids: Element[] | undefined;
           const btn = h('button', { type: 'button', class: 'pv-exp', 'aria-expanded': 'false', onclick: () => {
             const open = btn.getAttribute('aria-expanded') !== 'true';
             btn.setAttribute('aria-expanded', String(open));
+            if (open) this.expanded.add(branch); else this.expanded.delete(branch);
             btn.textContent = open ? '−' : '+';
             if (!kids) {
               const at = tr.nextSibling, c = [...path, x.v].reduce<Ctx>((cc, val, i) => b.engine.context([{ ...b.columnOf(rowFields[i].field)!, values: [val] }], cc), ctx);
               kids = [];
               // The rows come from the worker: note them once in, shown or not as the button says by then.
               const took = () => { for (let n = tr.nextElementSibling; n && n !== at; n = n.nextElementSibling) kids!.push(n); under.set(tr, { kids: kids!, btn }); showKids(tr, btn.getAttribute('aria-expanded') === 'true'); };
-              this.away(() => load(depth + 2, c)).then(d => addRows(d, depth + 1, at, [...path, x.v]), e => body.insertBefore(h('tr', {}, h('td', { class: 'pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))), at)).then(took);
+              pending++;
+              void this.away(() => load(depth + 2, c)).then(d => {
+                if (tr.isConnected) { addRows(d, depth + 1, at, [...path, x.v]); took(); }
+              }).catch(e => {
+                invalid = true;
+                if (tr.isConnected) body.insertBefore(h('tr', {}, h('td', { class: 'pv-warn' }, fill(this.s.formulaFailed, { why: (e as Error).message }))), at);
+              }).finally(() => { pending--; });
               return;
             }
             showKids(tr, open);
           } }, '+');
           th.append(btn);
+          if (this.expanded.has(branch)) queueMicrotask(() => { if (btn.isConnected) btn.click(); });
         }
         th.append(show(x.v, d.groups[gi]?.format) || '(blank)');
-        for (const c of cols) { const r = x.cells.get(hasCols ? show(c) : ''); for (let i = 0; i < m; i++) { const td = this.cell(r?.[kk + i] ?? null, this.fmtOf(d, i, r)); if (r) paint?.(td, refs[i], r, kk + i); tr.append(td); } }
+        for (const c of cols) { const r = x.cells.get(hasCols ? show(c) : ''); for (let i = 0; i < m; i++) { const td = matrixCell(r?.[kk + i] ?? null, this.fmtOf(d, i, r)); if (r) paint?.(td, refs[i], r, kk + i); tr.append(td); } }
         body.insertBefore(tr, before);
       }
     };
@@ -1758,11 +1845,45 @@ class View {
       // The total is worked out, not added up: an average does not add up.
       try {
         const t = b.data({ ...v, roles: { ...v.roles, Rows: [], Columns: (v.roles.Columns ?? []).slice(0, 1) } }, hasCols ? ['Columns'] : [], ['Values'], ctx, after), by = new Map(t.rows.map(r => [hasCols ? show(r[0]) : '', r.slice(t.groups.length)]));
-        body.append(h('tr', { class: 'pv-total' }, h('th', { scope: 'row' }, this.s.total), ...cols.flatMap(c => t.measures.map((x, i) => this.cell(by.get(hasCols ? show(c) : '')?.[i] ?? null, x.format)))));
+        validate(t);
+        body.append(h('tr', { class: 'pv-total' }, h('th', { scope: 'row' }, this.s.total), ...cols.flatMap(c => t.measures.map((x, i) => matrixCell(by.get(hasCols ? show(c) : '')?.[i] ?? null, x.format)))));
       } catch (e) { passOn(e); /* no total */ }
-    } else for (const r of top.rows.slice(0, 1)) body.append(h('tr', {}, h('th', { scope: 'row' }, ''), ...cols.flatMap((c, j) => (hasCols ? top.rows.find(q => show(q[0]) === show(c)) ?? r : j ? r : r).slice(k).map((x, i) => this.cell(x, top.measures[i].format)))));
+    } else for (const r of top.rows.slice(0, 1)) body.append(h('tr', {}, h('th', { scope: 'row' }, ''), ...cols.flatMap((c, j) => (hasCols ? top.rows.find(q => show(q[0]) === show(c)) ?? r : j ? r : r).slice(k,k+m).map((x, i) => matrixCell(x, top.measures[i].format)))));
     table.append(head, body);
-    box.append(h('div', { class: 'pv-scroll', tabindex: 0 }, table));
+    const exportMatrix = async () => {
+      if (this.exporting) return;
+      const task = this.exporting = beginExport(this.root,'Excel',this.s.cancelExport);
+      tools.querySelector('.pv-export-error')?.remove();
+      try {
+        if (invalid || pending) throw new Error(this.s.exportIncomplete);
+        const book = new Workbook();
+        const labels = [rowFields.map(f => f.label).join(' / '), ...cols.flatMap(c => top.measures.map(x =>
+          (hasCols ? (show(c,top.groups[colAt].format) || '(blank)') + ' · ' : '') + x.label))];
+        const rows = [...body.rows].filter(row => !row.hidden);
+        const name = v.title || this.s.exportMatrix;
+        const total = book.styles.id('General','FFE4EFF6','FF176B3A',true);
+        await book.sheet(sheetName(name), labels.map((l,i) => i ? Math.min(48, Math.max(14,l.length+3)) : 34), rows.length+1, 1, (i,refs) => {
+          if (!i) return labels.map((title,j) => cell(refs[j]+'1', title, book.header)).join('');
+          const row = rows[i-1], header = row.cells[0], isTotal = row.classList.contains('pv-total');
+          const indent = Math.max(0, (parseFloat(header.style.paddingLeft || '6')-6)/16);
+          let out = cell('A'+(i+1), '  '.repeat(indent) + (header.lastChild?.textContent ?? ''), isTotal ? total : 0);
+          for (let j=1; j<row.cells.length; j++) {
+            const td = row.cells[j], raw = cells.get(td);
+            const value = raw?.value ?? null;
+            const style = book.styles.id(excelFormat(raw?.format,value),isTotal ? 'FFE4EFF6' : color(td.style.backgroundColor),color(td.style.color),isTotal);
+            out += cell(refs[j]+(i+1),td.textContent ? excelValue(value) : null,style);
+          }
+          return out;
+        },task);
+        task.signal.throwIfAborted();
+        this.download(name.replace(/[\\/:*?"<>|]/g,'_')+'.xlsx',book.finish());
+      } catch (e) {
+        if (!task.signal.aborted) tools.append(h('span',{class:'pv-export-error pv-warn',role:'alert'},fill(this.s.exportFailed,{why:(e as Error).message})));
+      } finally { task.close(); this.exporting = undefined; }
+    };
+    const button = h('button',{type:'button',class:'pv-btn pv-matrix-export',title:this.s.exportMatrix,onclick:()=>void exportMatrix()},'Excel');
+    const tools = h('div',{class:'pv-tabletools'},button);
+    box.append(tools,h('div', { class: 'pv-scroll', tabindex: 0 }, table));
     return { missed: top.missed, cut: top.truncated };
   }
 

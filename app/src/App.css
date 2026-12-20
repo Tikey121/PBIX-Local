@@ -710,6 +710,9 @@ dialog.export-confirm {
   font-size: 11px;
 }
 
+.save-state { display:flex; gap:10px; align-items:center; margin-top:18px; font-size:14px; }
+.save-state input { accent-color:var(--ink); width:16px; height:16px; }
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

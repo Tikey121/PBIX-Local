@@ -10,7 +10,7 @@ import { formatBytes, getShellStrings, type Language } from './i18n'
 
 declare global {
   interface Window {
-    __PBIX_EXPORT__?: { name: string; language: Language }
+    __PBIX_EXPORT__?: { name: string; language: Language; state?: string }
   }
 }
 
@@ -71,7 +71,7 @@ export function ExportViewer() {
         </div>
       )}
 
-      {opened && <EngineView opened={opened} language={language} workerFactory={workerFactory} />}
+      {opened && <EngineView opened={opened} language={language} workerFactory={workerFactory} initialState={window.__PBIX_EXPORT__?.state || undefined} />}
     </main>
   )
 }

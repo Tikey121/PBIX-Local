@@ -20,9 +20,11 @@ type EngineViewProps = {
   language: Language
   workerFactory: () => Worker
   onReady?: (file: OpenedFile) => void
+  stateRef?: React.RefObject<(() => string) | null>
+  initialState?: string
 }
 
-export function EngineView({ opened, language, workerFactory, onReady }: EngineViewProps) {
+export function EngineView({ opened, language, workerFactory, onReady, stateRef, initialState }: EngineViewProps) {
   const [onlinePrompt, setOnlinePrompt] = useState<OnlinePrompt | null>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
   const sectionRef = useRef<HTMLElement>(null)
@@ -34,6 +36,7 @@ export function EngineView({ opened, language, workerFactory, onReady }: EngineV
     if (!viewerRef.current) return
     const container = viewerRef.current
     const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
+      initialState,
       onReady: () => onReady?.(opened),
       worker: workerFactory,
       allowOnline: (what, hosts, sizeMb) => new Promise<boolean>((resolve) => {
@@ -47,18 +50,20 @@ export function EngineView({ opened, language, workerFactory, onReady }: EngineV
       },
     })
     handleRef.current = handle
+    if (stateRef) stateRef.current = handle.reportState
     return () => {
+      if (stateRef) stateRef.current = null
       promptResolver.current?.(false)
       promptResolver.current = null
       handle.destroy()
       handleRef.current = null
       container.replaceChildren()
     }
-  }, [opened, workerFactory, onReady])
+  }, [opened, workerFactory, onReady, stateRef, initialState])
 
   useEffect(() => {
     handleRef.current?.setLanguage(language, language === 'ru' ? RU : undefined)
-  }, [language, opened, workerFactory, onReady])
+  }, [language, opened, workerFactory, onReady, stateRef, initialState])
 
   useEffect(() => {
     const syncFullscreen = () => handleRef.current?.setReadingMode(Boolean(document.fullscreenElement))

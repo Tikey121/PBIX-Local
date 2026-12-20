@@ -94,7 +94,7 @@ export async function tableXlsx(o: TableXlsxOptions & ExportProgress): Promise<B
   return book.finish();
 }
 
-function excelValue(v: Value): string | number | boolean | null {
+export function excelValue(v: Value): string | number | boolean | null {
   if (v === null) return null;
   if (v instanceof DateTime) return v.v;
   if (typeof v === 'number' && !Number.isFinite(v)) return show(v);
@@ -103,7 +103,7 @@ function excelValue(v: Value): string | number | boolean | null {
 }
 
 /** Power BI and Excel share most custom formats; spell out the few names that differ. */
-function excelFormat(format: string | undefined, value: Value | undefined): string {
+export function excelFormat(format: string | undefined, value: Value | undefined): string {
   if (!format) return value instanceof DateTime ? 'dd.mm.yyyy' : 'General';
   const f = format.trim();
   if (value instanceof DateTime && /^(G|General|General Date)$/i.test(f)) return 'dd.mm.yyyy hh:mm:ss';
@@ -122,7 +122,7 @@ function excelFormat(format: string | undefined, value: Value | undefined): stri
   return f;
 }
 
-function sheetName(value: string, reserved?: string): string {
+export function sheetName(value: string, reserved?: string): string {
   const clean = (s: string) => s.slice(0, 31).replace(/[\uD800-\uDBFF]$/, '').replace(/^[\s']+|[\s']+$/g, '');
   const name = clean(value.replace(/[\\/*?:[\]\x00-\x1f]/g, '_')) || 'Table';
   if (/^history$/i.test(name) || name.toLowerCase() === reserved?.toLowerCase()) {
@@ -131,7 +131,7 @@ function sheetName(value: string, reserved?: string): string {
   return name;
 }
 
-function color(css: string): string | undefined {
+export function color(css: string): string | undefined {
   const hex = /#([0-9a-f]{6})(?:[0-9a-f]{2})?/i.exec(css);
   if (hex) return `FF${hex[1]!.toUpperCase()}`;
   const rgb = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(css);
