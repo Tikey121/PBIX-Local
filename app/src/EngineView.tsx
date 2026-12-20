@@ -3,6 +3,7 @@ import { createPbixView, type PbixFile, type PbixViewHandle } from 'pbixview'
 import { Fullscreen, LockKeyhole, X } from 'lucide-react'
 import { getShellStrings, RU, type Language } from './i18n'
 
+import { allHtmlExports } from './exportModes'
 import { offlineOnly } from './offline'
 import { ScreenExcel } from './ScreenExcel'
 
@@ -46,7 +47,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
     const container = viewerRef.current
     const handle = createPbixView(container, { bytes: opened.bytes, filename: opened.name }, {
       initialState: currentState,
-      enableGo: !!onReady,
+      enableGo: allHtmlExports && !!onReady,
       onCalendar: setCalendar,
       reportOnly,
       onReportActive: setReportActive,

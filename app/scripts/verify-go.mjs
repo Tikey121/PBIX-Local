@@ -94,7 +94,7 @@ export async function goChecks(p,create){
       await ready(p)
       await capture(p)
       if(name==='store-sales') {
-        await dlg(p).locator('.screen-card').filter({hasText:'This Year Sales by Chain'}).locator('.go-calc').click({timeout:5000})
+        await dlg(p).locator('.screen-card').filter({hasText:/This Year Sales (by|по) Chain/}).locator('.go-calc').click({timeout:5000})
         await dlg(p).locator('.go-slice').filter({hasText:'Fashions Direct'}).waitFor({timeout:6000})
         await dlg(p).locator('.go-slice').filter({hasText:'Lindseys'}).locator('button').click()
         await p.screenshot({path:path.join(out,'go-preview.png')})
@@ -112,7 +112,7 @@ export async function goChecks(p,create){
         await g.getByText('EN',{exact:true}).click()
         await g.getByText('Reset',{exact:true}).click()
         await capture(p)
-        await dlg(p).locator('.screen-card').filter({hasText:'This Year Sales by Chain'}).locator('input').uncheck()
+        await dlg(p).locator('.screen-card').filter({hasText:/This Year Sales (by|по) Chain/}).locator('input').uncheck()
         const reduced=await save(p,'unchecked')
         assert.doesNotMatch(reduced.payload,/Fashions Direct|Lindseys/)
         await p.locator('svg title').filter({hasText:/^Fashions Direct/}).first().locator('xpath=..').click()
@@ -157,7 +157,7 @@ export async function goChecks(p,create){
 }
 
 if(process.argv[1]===import.meta.filename){
-  const server=await preview({root,preview:{host:'127.0.0.1',port:0,open:false}})
+  const server=await preview({root,build:{outDir:'dist-all-exports'},preview:{host:'127.0.0.1',port:0,open:false}})
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true})
   try{
     const errors=[]

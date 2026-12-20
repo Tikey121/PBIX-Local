@@ -26,6 +26,7 @@ import './App.css'
 import './exports.css'
 import { EngineView, type OpenedFile } from './EngineView'
 import { LanguageSwitcher } from './LanguageSwitcher'
+import { allHtmlExports } from './exportModes'
 import { GoExport } from './GoExport'
 import { exportInteractiveHtml } from './exportHtml'
 import { formatBytes, getInitialLanguage, getShellStrings, type Language, type ShellStrings } from './i18n'
@@ -37,7 +38,7 @@ function App() {
   const [dragging, setDragging] = useState(false)
   const [reading, setReading] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [light, setLight] = useState(false)
+  const [light, setLight] = useState(true)
   const [hasReport, setHasReport] = useState(false)
   const [notice, setNotice] = useState<keyof ShellStrings | ''>('')
   const [ready, setReady] = useState<OpenedFile | null>(null)
@@ -117,7 +118,7 @@ function App() {
   }, [])
 
   const askExport = (reportOnly: boolean) => {
-    setLight(reportOnly)
+    setLight(reportOnly || !allHtmlExports)
     exportDialog.current?.showModal()
   }
 
@@ -193,15 +194,15 @@ function App() {
           <LanguageSwitcher language={language} label={t.language} onChange={setLanguage} />
           {opened && (
             <>
-              <button className="button button-quiet export-button" type="button" onClick={() => askExport(false)} disabled={exporting || reading || ready !== opened} title={t.exportHtml} aria-label={t.exportHtml} aria-haspopup="dialog">
+              {allHtmlExports && <button className="button button-quiet export-button" type="button" onClick={() => askExport(false)} disabled={exporting || reading || ready !== opened} title={t.exportHtml} aria-label={t.exportHtml} aria-haspopup="dialog">
                 {exporting && !light ? <LoaderCircle className="spin" size={17} /> : <Download size={17} />}
                 <span>{exporting && !light ? t.exportingHtml : t.exportHtml}</span>
-              </button>
+              </button>}
               <button className="button button-quiet export-light" type="button" onClick={() => askExport(true)} disabled={exporting || reading || ready !== opened || !hasReport} title={t.lightHint} aria-label="HTML Light" aria-haspopup="dialog">
                 {exporting && light ? <LoaderCircle className="spin" size={17} /> : <PanelsTopLeft size={17} />}
                 <span>HTML Light</span>
               </button>
-              <GoExport key={opened.id} disabled={exporting || reading || ready !== opened || !hasReport} language={language} t={t} />
+              {allHtmlExports && <GoExport key={opened.id} disabled={exporting || reading || ready !== opened || !hasReport} language={language} t={t} />}
               <button className="button button-quiet close-button" type="button" onClick={closeFile} title={t.closeFile}>
                 <X size={18} /><span>{t.close}</span>
               </button>

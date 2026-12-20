@@ -7,7 +7,7 @@ import { preview } from 'vite'
 import ExcelJS from 'exceljs'
 import { unzipSync, zipSync } from 'fflate'
 import { checkBakery, checkOpening, checkStoreState, dropProject } from './verify-state.mjs'
-import { verifyLight, verifyPrivacy } from './verify-visible.mjs'
+import { light, verifyLight, verifyPrivacy } from './verify-visible.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const samples = path.resolve(process.env.PBIX_SAMPLES || path.join(root, '..', 'samples'))
@@ -114,7 +114,8 @@ async function verifyMatrix(page, prefix) {
   }
   await matrix.getByText('Warehouse',{exact:true}).waitFor()
   await read(8)
-  if (prefix !== 'offline') await confirmHtml(page, 'ru', path.join(out,prefix+'-matrix.html'))
+  if (prefix === 'portable') await light(page,path.join(out,prefix+'-matrix.html'))
+  else if (prefix !== 'offline') await confirmHtml(page, 'ru', path.join(out,prefix+'-matrix.html'))
   await expander.click()
   await read(5)
   console.log(prefix,'matrix expansion, numeric values and totals OK')
@@ -144,7 +145,8 @@ export async function verifyTables(page, prefix) {
     assert.deepEqual(got, expected)
   }
   const target = path.join(out, prefix + '-and.html')
-  await confirmHtml(page, 'ru', target)
+  if (prefix === 'portable') await light(page,target)
+  else await confirmHtml(page, 'ru', target)
   await open(page, variant('Or'))
   let unexpected = false
   page.on('download', () => { unexpected = true })
@@ -156,7 +158,7 @@ export async function verifyTables(page, prefix) {
 }
 
 async function verify() {
-  const srv = await preview({ root, preview: { host: '127.0.0.1', port: 0, open: false } })
+  const srv = await preview({ root, build:{outDir:'dist-all-exports'}, preview: { host: '127.0.0.1', port: 0, open: false } })
   let browser
   try {
     const origin = 'http://127.0.0.1:' + srv.httpServer.address().port
@@ -175,7 +177,7 @@ async function verify() {
     }
     const page = await create(false)
     await page.goto(origin)
-    await checkOpening(page)
+    await checkOpening(page, true)
     await verifyPrivacy(page, 'app')
     await verifyLight(page, create)
     await dropProject(page)

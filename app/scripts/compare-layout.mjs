@@ -28,7 +28,16 @@ async function shot(page, output) {
     const warnings = Array.from(el.querySelectorAll('.pv-warn,.pv-wait,.pv-flag,.pv-inner > .pv-small'),
       v => v.textContent.slice(0,90) || v.title)
     const rect = el.getBoundingClientRect()
-    return { width: rect.width, height: rect.height, boxes, warnings, text: el.innerText }
+    // Full Excel actions are intentionally absent in Light. Compare the
+    // rendered report text only, leaving the original DOM and snapshot intact.
+    const tools = [...el.querySelectorAll('.pv-tabletools')]
+    const visibility = tools.map(item=>item.style.visibility)
+    try {
+      for (const item of tools) item.style.visibility='hidden'
+      return { width: rect.width, height: rect.height, boxes, warnings, text: el.innerText }
+    } finally {
+      tools.forEach((item,i)=>{ item.style.visibility=visibility[i] })
+    }
   })
   await canvas.screenshot({ path: output, animations: 'disabled', timeout: 30000 })
   return details
@@ -88,15 +97,14 @@ export async function compareReports(filenames, desktop) {
         } else await app.goto(origin + '/?offline=1')
         await app.locator('input[accept]').setInputFiles(file)
         await app.locator('.pv-stage > .pv-canvas').waitFor({timeout: 45000})
-        await app.locator('.export-button').click()
-        await app.locator('dialog input[type=checkbox]').check()
-        const [dl] = await Promise.all([app.waitForEvent('download',{timeout:60000}), app.locator('dialog .button-primary').click()])
-        const output = path.join(dest, name+'.html')
-        await dl.saveAs(output)
-        await html.goto(pathToFileURL(output).href)
-        await html.locator('.pv-stage > .pv-canvas').waitFor({timeout:45000})
         const lightFile = path.join(dest, name+'-light.html')
         await light(app,lightFile)
+        await inspectLight(html,lightFile)
+        // Light has no data-tab strip. Match the actual space available to
+        // the report, not the surrounding window height.
+        const stageHeight=page=>page.locator('.pv-stage').evaluate(el=>el.clientHeight)
+        const deltaHeight=await stageHeight(app)-await stageHeight(html)
+        await html.setViewportSize({...viewport,height:viewport.height+deltaHeight})
         const lightPage = await create(true, errors)
         try {
           await inspectLight(lightPage,lightFile)

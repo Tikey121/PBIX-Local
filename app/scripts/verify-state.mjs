@@ -62,13 +62,15 @@ export async function checkBakery(page) {
 }
 
 // Start at the Russian welcome screen. Leave the viewer ready for the next test.
-export async function checkOpening(page) {
+export async function checkOpening(page, allExports = false) {
   const open = file => fileInput(page).setInputFiles(file)
   const alert = page.getByRole('alert')
   const disabled = async () => {
-    assert.ok(await page.locator('.export-button').isDisabled())
     assert.ok(await page.locator('.export-light').isDisabled())
-    assert.ok(await page.locator('.export-go').isDisabled())
+    if (allExports) {
+      assert.ok(await page.locator('.export-button').isDisabled())
+      assert.ok(await page.locator('.export-go').isDisabled())
+    } else assert.equal(await page.locator('.export-button,.export-go').count(), 0)
   }
   await open(fake('empty.pbix', []))
   await alert.filter({ hasText: 'пуст' }).waitFor()
@@ -107,7 +109,9 @@ export async function checkOpening(page) {
   const zip = zipSync(Object.fromEntries(entries.map(([k, v]) => ['Bakery/' + k, v])))
   await open(fake('project.zip', zip))
   await text(page, '$2.15M')
-  assert.ok(await page.locator('.export-button').isEnabled())
+  assert.ok(await page.locator('.export-light').isEnabled())
+  if (allExports) assert.ok(await page.locator('.export-button').isEnabled())
+  else assert.equal(await page.locator('.export-button,.export-go').count(), 0)
   console.log('PBIP pointer, folder, ZIP, invalid files and recovery OK')
 }
 

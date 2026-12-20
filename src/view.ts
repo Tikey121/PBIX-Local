@@ -15,7 +15,7 @@ import { askModel } from './qna.js';
 import { csvPart, tableRows, tableSizes } from './rows.js';
 import { fontFor, savedExpansion, styleMatrix, visualStyle } from './formatVisual.js';
 import { beginExport } from './progress.js';
-import { colorOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
+import { colorOf, gradientOf, iconOf, inputsOf, keyOf, valueOf, type Lookup } from './rules.js';
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
 import { Workbook, cell } from './workbook.js';
@@ -192,6 +192,9 @@ class View {
   private redrawPage?: () => void;
   private readonly urls = new Map<string, string>();
   private picks: Picks = new Map();
+  // Missing = use the PBIX preset. Null = the reader explicitly chose All.
+  // Keep that distinction outside Picks: [] means zero rows to the engine.
+  private slicers = new Map<string, { values: Value[] | null; text?: string }>();
   private body = h('div', { class: 'pv-body' });
   private page = 0;
   private queue: (() => void)[] = [];
@@ -245,7 +248,7 @@ class View {
     return JSON.stringify({
       page: this.file.report?.pages[this.page]?.name, zoom: this.zoom, bookmark: this.mark?.name,
       storedCalendar: this.file.calendar === 'stored',
-      picks: [...this.picks], sources: [...this.pickFrom], drill: [...this.drill],
+      slicers: [...this.slicers], picks: [...this.picks], sources: [...this.pickFrom], drill: [...this.drill],
       text: [...this.typed], expanded: [...this.expanded], collapsed: [...this.collapsed],
     }, (_, value) => value instanceof DateTime ? { dateSerial: value.v } : value);
   }
@@ -259,6 +262,7 @@ class View {
     this.page = index;
     this.pageSeen = state.page;
     this.mark = report.bookmarks.find(x => x.name === state.bookmark);
+    this.slicers = new Map(state.slicers ?? []);
     this.picks = new Map(state.picks);
     this.pickFrom = new Map(state.sources);
     this.drill = new Map(state.drill);
@@ -391,7 +395,10 @@ class View {
       tabsOf().forEach((b, k) => { b.setAttribute('aria-current', String(k === i)); b.hidden = pages[k].kind === 'tooltip' || pages[k].hidden; });
       list.style.display = tabsOf().filter(b => !b.hidden).length < 2 ? 'none' : '';
       fit();
-      if (carry) { this.pageSeen = pages[i].name; this.picks = carry; }
+      if (carry) {
+        this.loadPageChoices(pages[i]);
+        for (const [key, values] of carry) this.picks.set(key, values);
+      }
       this.drawPage(pages[i], stage);
     };
     this.goTo = pick;
@@ -505,9 +512,10 @@ class View {
       const i = pick.value === '' ? -1 : Number(pick.value);
       user.hidden = !wantsUser(i);
       warn.textContent = '';
-      if (!user.hidden && !user.value) { warn.textContent = this.s.typeUser; b.viewAs(); this.picks = new Map(); redraw(); return; }
+      this.slicers.clear();
+      this.clearPicks();
+      if (!user.hidden && !user.value) { warn.textContent = this.s.typeUser; b.viewAs(); redraw(); return; }
       try { b.viewAs(i < 0 ? undefined : roles[i].filters, user.value || undefined); } catch (e) { b.viewAs(); warn.textContent = fill(this.s.roleFailed, { why: (e as Error).message }); }
-      this.picks = new Map();
       redraw();
       // With a worker the role is tried there: its failure comes back later.
       if (this.remote) this.away(() => b.off('role', [], () => '')).then(why => { if (why) this.roleWarn.textContent = fill(this.s.roleFailed, { why }); }, () => undefined);
@@ -517,17 +525,77 @@ class View {
     return [h('label', { class: 'pv-rolebar' }, this.s.viewAs, ' ', pick, user, warn)];
   }
 
+  private slicerId(v: Visual, page: Page, key: string) {
+    return JSON.stringify(v.syncGroup ? ['sync', v.syncGroup, key] : ['local', page.name, v.id, key]);
+  }
+
+  private slicerKey(v: Visual) {
+    if (!/slicer/i.test(v.type)) return;
+    const field = Object.values(v.roles)[0]?.[0]?.field;
+    const ref = field && this.binding?.columnOf(field);
+    return ref && pickKey(ref);
+  }
+
+  private clearPicks() {
+    this.picks = new Map();
+    this.pickFrom.clear();
+    this.typed.clear();
+  }
+
+  private loadPageChoices(page: Page) {
+    this.pageSeen = page.name;
+    this.clearPicks();
+    for (const v of page.visuals) {
+      const key = this.slicerKey(v);
+      if (!key) continue;
+      const choice = this.slicers.get(this.slicerId(v, page, key));
+      if (choice?.values) this.picks.set(key, choice.values);
+      if (choice?.text) this.typed.set(key, choice.text);
+    }
+  }
+
+  private setSlicer(v: Visual, page: Page, key: string, values?: Value[], text?: string) {
+    this.slicers.set(this.slicerId(v, page, key), { values: values ?? null, text });
+    this.pickFrom.delete(key);
+    if (values) this.picks.set(key, values);
+    else this.picks.delete(key);
+    if (text) this.typed.set(key, text);
+    else this.typed.delete(key);
+  }
+
+  private resettable(v: Visual) {
+    // A fixed relative date window or a what-if parameter is not a choice
+    // of rows. Restoring the parameter should keep the slider usable.
+    const data = visualStyle(v, 'data');
+    if (String(lit(data.mode) ?? '').startsWith('Relative')) return false;
+    if (!data.numericStart || data.numericEnd || lit(visualStyle(v, 'slider').show) !== true) return true;
+    const preset = slicerFilter(v, this.mark?.slicers.get(v.id));
+    const condition = preset?.where.length === 1 ? preset.where[0].Condition : undefined;
+    return condition?.Comparison?.ComparisonKind !== 0;
+  }
+
+  private resetChoices(page: Page, visible: Visual[]) {
+    this.clearPicks();
+    for (const v of visible) {
+      const key = this.slicerKey(v);
+      if (!key) continue;
+      const id = this.slicerId(v, page, key);
+      if (this.resettable(v)) this.slicers.set(id, { values: null });
+      else this.slicers.delete(id);
+    }
+  }
+
   /** Choices saved in the slicers of a page. */
   private saved(p: Page): Filter[] {
     if (this.fixedFilters) return this.fixedFilters;
-    return p.visuals.filter(v => /slicer/i.test(v.type) && !this.hasPick(v)).map(v => slicerFilter(v, this.mark?.slicers.get(v.id))).filter((f): f is Filter => !!f);
+    return p.visuals.filter(v => /slicer/i.test(v.type) && !this.hasPick(v, p)).map(v => slicerFilter(v, this.mark?.slicers.get(v.id))).filter((f): f is Filter => !!f);
   }
   private reportFilters(): Filter[] { return this.mark?.reportFilters ?? this.file.report!.filters; }
   private pageFilters(p: Page): Filter[] { return this.mark?.pageFilters.get(p.name) ?? p.filters; }
 
-  private hasPick(v: Visual): boolean {
-    const f = Object.values(v.roles)[0]?.[0]?.field, ref = f && this.binding?.columnOf(f);
-    return !!ref && this.picks.has(pickKey(ref));
+  private hasPick(v: Visual, page: Page): boolean {
+    const key = this.slicerKey(v);
+    return !!key && (this.picks.has(key) || this.slicers.has(this.slicerId(v, page, key)));
   }
 
   /** The bar under every tab, as in Omnitext's other editors: zoom, then full screen. */
@@ -629,7 +697,7 @@ class View {
       const key = pickKey(options.ref);
       const parameter = slicerChoices.get(inner)?.parameter;
       if (parameter) {
-        const filtered = p.visuals.filter(v => /slicer/i.test(v.type) && v !== parameter && !this.hasPick(v));
+        const filtered = p.visuals.filter(v => /slicer/i.test(v.type) && v !== parameter && !this.hasPick(v, p));
         copy.fixedFilters = filtered.map(v=>slicerFilter(v,this.mark?.slicers.get(v.id))).filter((f):f is Filter=>!!f);
       }
       const allowed = copy.picks.get(key);
@@ -637,7 +705,7 @@ class View {
       if (allowed && values.some(x=>!allowed.some(a=>compare(a,x)===0))) throw new Error('Selection outside view');
       copy.picks.set(key, values);
     }
-    copy.previewOffset = this.picks.size>0;
+    copy.previewOffset = !!this.stage.querySelector('.pv-reset .pv-clear-choices');
     copy.zoom = this.zoom;
     const started = performance.now();
     try {
@@ -661,10 +729,22 @@ class View {
     this.queue = [];
     if (!this.previewOnly) this.remote?.cancel();
     for (const f of this.frames.splice(0)) f();
-    if (this.pageSeen !== p.name) { this.pageSeen = p.name; this.picks = new Map(); }
+    if (this.pageSeen !== p.name) this.loadPageChoices(p);
     // Zoomed out, the page is laid out for the room that frees (a phone then shows the real layout).
     const width = (stage.clientWidth ? stage.clientWidth - 16 : 800) / Math.min(1, this.zoom), narrow = width < 620;
-    const room = stage.clientHeight - 18 - ((this.previewOffset ?? this.picks.size) || p.kind === 'drillthrough' ? 36 : 0);
+    const groups = new Map(p.visuals.filter(v => v.type === 'group').map(v => [v.id, v]));
+    const shown = this.mark?.display.get(p.name);
+    const off = (v: Visual) => shown?.has(v.id) ? !shown.get(v.id) : v.hidden;
+    const at = (v: Visual): { x: number; y: number; hidden: boolean; z: number } => {
+      let x = v.x, y = v.y, hidden = off(v), z = v.z, g = v.group, n = 0;
+      while (g && n++ < 20) { const k = groups.get(g); if (!k) break; x += k.x; y += k.y; hidden ||= off(k); z = k.z + z / 1e5; g = k.group; }
+      return { x, y, hidden, z };
+    };
+    let list = p.visuals.filter(v => v.type !== 'group').map(v => ({ v, ...at(v) })).filter(k => !k.hidden);
+    const controls = list.map(k => k.v).filter(v => this.slicerKey(v));
+    const canClear = this.previewOffset ?? (this.picks.size > 0 || controls.some(v =>
+      this.resettable(v) && !this.hasPick(v, p) && slicerFilter(v, this.mark?.slicers.get(v.id))?.where.length));
+    const room = stage.clientHeight - 18 - (canClear || p.kind === 'drillthrough' ? 36 : 0);
     const scale = narrow ? 1 : Math.min(1.4, width / p.w, room > 320 ? room / p.h : Infinity);
     const canvas = h('div', { class: narrow ? 'pv-canvas pv-narrow' : 'pv-canvas' });
     // A set width, so zooming scales the page like a picture instead of reflowing it.
@@ -685,14 +765,6 @@ class View {
       }
     }
     if (this.zoom !== 1) canvas.style.zoom = String(this.zoom);
-    const groups = new Map(p.visuals.filter(v => v.type === 'group').map(v => [v.id, v]));
-    const at = (v: Visual): { x: number; y: number; hidden: boolean; z: number } => {
-      const shown = this.mark?.display.get(p.name), off = (k: Visual) => (shown?.has(k.id) ? !shown.get(k.id) : k.hidden);
-      let x = v.x, y = v.y, hidden = off(v), z = v.z, g = v.group, n = 0;
-      while (g && n++ < 20) { const k = groups.get(g); if (!k) break; x += k.x; y += k.y; hidden ||= off(k); z = k.z + z / 1e5; g = k.group; }
-      return { x, y, hidden, z };
-    };
-    let list = p.visuals.filter(v => v.type !== 'group').map(v => ({ v, ...at(v) })).filter(k => !k.hidden);
     list.sort((a, b) => (narrow ? Math.round(a.y / 60) - Math.round(b.y / 60) || a.x - b.x : a.z - b.z));
     // Shapes are dropped on a phone; text that sat on one keeps its colour behind it.
     const shapes = narrow ? list.filter(k => /^(shape|basicShape)$/.test(k.v.type)) : [];
@@ -705,7 +777,10 @@ class View {
     if (narrow) list = list.filter(k => !/^(shape|basicShape|image)$/.test(k.v.type));
     const top = h('div', { class: 'pv-reset' });
     this.missedNote = h('p', { class: 'pv-note pv-missed', role: 'status', hidden: true }, this.s.filtersMissed);
-    if (this.previewOffset ?? this.picks.size) top.append(h('button', { type: 'button', class: 'pv-btn', onclick: () => { this.picks = new Map(); this.drawPage(p, stage); } }, this.s.resetPicks));
+    if (canClear) top.append(h('button', { type: 'button', class: 'pv-btn pv-clear-choices', onclick: () => {
+      this.resetChoices(p, controls);
+      this.drawPage(p, stage);
+    } }, this.s.resetPicks));
     if (p.kind === 'drillthrough' && this.history.length) top.append(h('button', { type: 'button', class: 'pv-btn', onclick: () => this.back() }, this.s.back));
     // Values picked on this page that a drillthrough page takes: offer to go there.
     for (const [i, d] of this.file.report!.pages.entries()) {
@@ -744,7 +819,7 @@ class View {
       if (placeholder) { box.classList.add('pv-placeholder'); continue; }
       let bh = ht;
       const implicitTitle = v.titleShown == null && !v.titleExpr && /^(card|slicer|image|shape|textbox|actionButton)$/.test(v.type);
-      const title = v.titleShown === false || implicitTitle ? undefined : v.titleExpr ? ' ' : v.title ?? (TITLED.test(v.type) ? autoTitle(v) : undefined);
+      const title = v.titleShown === false || implicitTitle ? undefined : v.titleExpr ? ' ' : v.title ?? (TITLED.test(v.type) ? autoTitle(v, this.o.language) : undefined);
       if (title && !plain) {
         const heading = h('div', { class: 'pv-title' }, title);
         const style = v.container?.title?.[0]?.properties;
@@ -867,8 +942,14 @@ class View {
   applyMark(b: Bookmark) {
     this.mark = b;
     const i = this.file.report!.pages.findIndex(p => p.name === b.page);
-    this.picks = new Map();
-    this.pageSeen = b.page ?? this.pageSeen;
+    if (!b.displayOnly) {
+      const page = this.file.report!.pages[i >= 0 ? i : this.page];
+      for (const v of page.visuals) {
+        const key = this.slicerKey(v);
+        if (key) this.slicers.delete(this.slicerId(v, page, key));
+      }
+      this.loadPageChoices(page);
+    }
     this.goTo(i >= 0 ? i : this.page);
   }
   /** Asks before anything comes from the web; hosts allowed once stay allowed while the file is open. */
@@ -1516,7 +1597,7 @@ class View {
         return done(d);
       }
       case 'slicer': case 'advancedSlicerVisual': case 'listSlicer': return this.slicer(v, box, ctx, redraw, page);
-      case 'textSlicer': return this.textSlicer(v, box, ctx, redraw);
+      case 'textSlicer': return this.textSlicer(v, box, ctx, redraw, page);
       case 'table': case 'tableEx': {
         const proj = Object.values(v.roles).flat(), rules = this.cellRules(v), d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 2000, extra: rules.extra });
         this.sortRows(v, d);
@@ -1698,7 +1779,10 @@ class View {
       labels = cats.map(x => show(x, d.groups[0].format) || '(blank)');
     } else { cats = [null]; labels = ['']; }
     const index = new Map(labels.map((l, i) => [l, i])), lab = (r: Value[]) => (hasCat ? show(r[0], d.groups[0].format) || '(blank)' : '');
-    const palette = this.colors(), look = this.looker(d.rows, (d as { extra?: Record<string, number> }).extra ?? {}).at, refOfSeries: string[] = [];
+    const palette = this.colors(), refOfSeries: string[] = [];
+    const refsByColumn = [...d.groups,...d.measures].map(x =>
+      Object.values(vv.roles).flat().find(p => p.label === x.label)?.ref);
+    const look = this.looker(d.rows,d.extra,ref => refsByColumn.indexOf(ref)).at;
     const add = (name: string, mi: number, pick: (r: Value[]) => boolean, color: string) => {
       const m = d.measures[mi], values = new Array<number | null>(labels.length).fill(null);
       for (const r of d.rows) if (pick(r)) { const i = index.get(lab(r)); if (i !== undefined) values[i] = toNum(r[k + mi]); }
@@ -1745,13 +1829,33 @@ class View {
       }
     }
     const legend = visualStyle(v,'legend');
-    const valueAxis = visualStyle(v,'valueAxis');
+    const valueAxis = visualStyle(v,'valueAxis'), categoryAxis = visualStyle(v,'categoryAxis');
+    const dataLabels = visualStyle(v,'labels');
+    const axisTitle = (style: Json, fallback: string) => {
+      const custom = lit(style.titleText);
+      if ((lit(style.showAxisTitle) ?? !!custom) !== true) return;
+      const text = typeof custom === 'string' && custom.trim() ? custom : fallback;
+      const size = Math.max(9,Math.min(22,(Number(lit(style.titleFontSize))||9)*4/3));
+      return text ? {text,size,color:paintOf(style.titleColor,palette)} : undefined;
+    };
+    const gradient = !hasSer && lit(legend.show) !== false && lit(legend.showGradientLegend) === true
+      ? gradientOf(pr.rule,look(d.rows[0]),palette) : undefined;
+    const gradientInput = gradient && inputsOf(pr.rule)[0];
+    const gradientFormat = gradientInput && !gradientInput.ref ? b.formatOf(gradientInput.field) : undefined;
+    const precision = lit(dataLabels.labelPrecision);
+    const units = lit(dataLabels.labelDisplayUnits);
     const c: ChartData = { labels, series, w, h: ht, legend: lit(legend.show) !== false && (hasSer || d.measures.length > 1) };
     const o: BarOptions = {
       horizontal: kind.horizontal, stack: kind.stack, area: kind.area, labels: this.labelsOn(v), refs,
       logarithmic: lit(valueAxis.logAxisScale) === true,
       hideValues: lit(valueAxis.show) === false,
-      hideCategory: lit(visualStyle(v,'categoryAxis').show) === false,
+      hideCategory: lit(categoryAxis.show) === false,
+      language:this.o.language,
+      categoryTitle:axisTitle(categoryAxis,vv.roles[cat]?.[0]?.label ?? ''),
+      valueTitle:axisTitle(valueAxis, d.measures.filter(m => m.role === 'Y').map(m=>m.label).join(', ')),
+      gradient:gradient && { stops:gradient, format:gradientFormat ?? series[0]?.format, below:lit(legend.position)==='Bottom' },
+      precision:typeof precision === 'number' && precision >= 0 ? precision : undefined,
+      displayUnits:typeof units === 'number' && units>0 ? units : undefined,
       totalLabels: lit(visualStyle(v,'totals').show) === true,
     };
     // An expanded hierarchy can use the same parent as the legend. Keep a
@@ -1796,12 +1900,14 @@ class View {
   private slicer(v: Visual, box: HTMLElement, ctx: Ctx, redraw: () => void, page: Page) {
     const b = this.binding!, p = Object.values(v.roles)[0]?.[0], ref = p && b.columnOf(p.field), col = ref && b.col(ref);
     if (!ref || !col) { box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
-    void page;
     const key = pickKey(ref), res = b.query([ref], [], ctx, { max: 5000 }), fmt = col.format, c = b.sorter(ref), all = res.rows.map(r => r[0]);
     all.sort(c);
     let now = this.picks.get(key);
-    if (!now) now = this.savedChoice(v, ref, all);
-    const set = (list: Value[] | undefined) => { if (list && list.length < all.length) this.picks.set(key, list); else this.picks.delete(key); redraw(); };
+    if (!now && !this.hasPick(v, page)) now = this.savedChoice(v, ref, all);
+    const set = (list: Value[] | undefined) => {
+      this.setSlicer(v, page, key, list && (res.truncated || list.length < all.length) ? list : undefined);
+      redraw();
+    };
     const has = (x: Value) => !!now?.some(n => compare(n, x) === 0), name = v.titleShown === true && v.title ? v.title : p.label, label = (x: Value) => show(x, fmt) || '(blank)';
     const wrap = h('div', { class: 'pv-slicer', role: 'group', 'aria-label': name });
     // A preset or user selection is a hard boundary. A numeric what-if
@@ -1899,7 +2005,7 @@ class View {
   }
 
   /** A search box: the page keeps the values that contain the text typed. */
-  private textSlicer(v: Visual, box: HTMLElement, ctx: Ctx, redraw: () => void) {
+  private textSlicer(v: Visual, box: HTMLElement, ctx: Ctx, redraw: () => void, page: Page) {
     const b = this.binding!, p = Object.values(v.roles)[0]?.[0], ref = p && b.columnOf(p.field);
     if (!ref || !b.col(ref)) { box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
     const key = pickKey(ref), typed = this.typed.get(key) ?? '';
@@ -1918,13 +2024,12 @@ class View {
     });
     const apply = async () => {
       const t = input.value.trim().toLowerCase();
-      this.typed.set(key, input.value);
-      if (!t) this.picks.delete(key);
+      if (!t) this.setSlicer(v, page, key);
       else {
         try {
           const all = (await this.away(() => b.query([ref], [], ctx, { max: 20000 }))).rows.map(r => r[0]);
           if (!this.alive || !input.isConnected || input.value.trim().toLowerCase() !== t) return;
-          this.picks.set(key, all.filter(x => show(x).toLowerCase().includes(t)));
+          this.setSlicer(v, page, key, all.filter(x => show(x).toLowerCase().includes(t)), input.value);
         } catch (e) {
           if (this.alive && input.isConnected) box.append(h('p', { class: 'pv-warn', role: 'alert' }, fill(this.s.formulaFailed, { why: (e as Error).message })));
           return;
@@ -2483,14 +2588,15 @@ const MAPS = /^(map|filledMap|shapeMap|azureMap|esriVisual)$/;
 const NAMES: Record<string, string> = { map: 'Map', filledMap: 'Map', shapeMap: 'Map', azureMap: 'Map', esriVisual: 'Map', keyDriversVisual: 'Key influencers', decompositionTreeVisual: 'Decomposition tree', qnaVisual: 'Q&A', aiNarratives: 'Smart narrative', scriptVisual: 'Script visual', pythonVisual: 'Python visual' };
 const TITLED = /^(barChart|clusteredBarChart|hundredPercentStackedBarChart|columnChart|clusteredColumnChart|hundredPercentStackedColumnChart|lineChart|areaChart|stackedAreaChart|hundredPercentStackedAreaChart|lineStackedColumnComboChart|lineClusteredColumnComboChart|pieChart|donutChart|treemap|funnel|scatterChart|gauge|waterfallChart|ribbonChart|map|filledMap|shapeMap|azureMap)$/;
 /** "Sales and Cost by Year and Region", as Power BI names a chart that has no title of its own. */
-function autoTitle(v: Visual): string | undefined {
+function autoTitle(v: Visual, language?: string): string | undefined {
+  const ru = language?.startsWith('ru');
   const list = (roles: string[]) => roles.flatMap(r => (v.roles[r] ?? []).filter(p => p.active !== false || r !== 'Category').map(p => p.label));
-  const join = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0] ?? '');
+  const join = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} ${ru ? 'и' : 'and'} ${l.at(-1)}` : l[0] ?? '');
   const values = list(['Y', 'Y2', 'Values', 'Size', 'X']), by = list(['Category', 'Group', 'Details', 'Series', 'Rows', 'Axis']);
   const active = (v.roles.Category ?? []).filter(p => p.active);
   const cats = active.length ? [active.at(-1)!.label, ...list(['Series', 'Group', 'Details', 'Rows'])] : by;
   if (!values.length) return cats.length ? join(cats) : undefined;
-  return cats.length ? `${join(values)} by ${join([...new Set(cats)])}` : join(values);
+  return cats.length ? `${join(values)} ${ru ? 'по' : 'by'} ${join([...new Set(cats)])}` : join(values);
 }
 
 interface AxisKind { horizontal?: boolean; stack: 'none' | 'stacked' | 'full'; line?: 'all' | 'second'; area?: boolean }

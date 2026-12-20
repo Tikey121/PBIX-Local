@@ -30,3 +30,4 @@ samples/
 app/dist-go/
 app/src/assets/go-template.html
 app/*-go.html
+app/dist-all-exports/

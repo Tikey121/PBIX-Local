@@ -1,4 +1,5 @@
 // Charts as SVG, drawn to a box in pixels.
+import type { GradientStop } from './rules.js';
 import { compare, DateTime, format, text, type Value } from 'daxlang';
 
 export const PALETTE = ['#118DFF', '#12239E', '#E66C37', '#6B007B', '#E044A7', '#744EC2', '#D9B300', '#D64550'];
@@ -97,9 +98,123 @@ export interface BarOptions {
   categoryGroups?: string[];
 }
 
+export interface AxisTitle { text: string; size: number; color?: string }
+export interface BarOptions {
+  categoryTitle?: AxisTitle;
+  valueTitle?: AxisTitle;
+  gradient?: { stops: GradientStop[]; format?: string; below?: boolean };
+  language?: string;
+  precision?: number;
+  displayUnits?: number;
+}
+
+const displayScales = [
+  { unit: 1e12, en:'T', ru:' трлн' }, { unit: 1e9, en:'bn', ru:' млрд' },
+  { unit: 1e6, en:'M', ru:' млн' }, { unit: 1e3, en:'K', ru:' тыс.' },
+];
+
+/** Use one magnitude across the whole scale, including the zero tick. */
+export function scaleFormatter(max: number, format: string | undefined, language = 'en', units?: number) {
+  const ru = /^ru/i.test(language), percent = format?.includes('%');
+  const scale = percent ? undefined : displayScales.find(s => units ? s.unit === units : max >= s.unit);
+  const suffix = scale ? (ru ? scale.ru : scale.en) : percent ? '%' : '';
+  const currency = format?.match(/[$€£¥]/)?.[0] ?? '';
+  const formats = new Map<number, Intl.NumberFormat>();
+  return (value: number, places?: number) => {
+    const n = value * (percent ? 100 : 1) / (scale?.unit ?? 1);
+    const abs = Math.abs(n);
+    // An automatically scaled small bar should not read as zero when another
+    // category sets a much larger unit for the whole chart.
+    const auto = scale && abs >= 10 ? 0 : abs && abs < 0.1 ? 1-Math.floor(Math.log10(abs)) : 2;
+    const digits = Math.max(0,Math.min(12,Math.round(places ?? auto)));
+    if (!formats.has(digits)) formats.set(digits, new Intl.NumberFormat(ru?'ru-RU':'en-US',
+      { useGrouping:false, maximumFractionDigits:digits }));
+    const number = formats.get(digits)!.format(abs);
+    return (n < 0 && number !== '0' ? '-' : '') + currency + number + suffix;
+  };
+}
+
+// SVG nodes have not been mounted yet. Measure the intended font independently.
+let ruler: CanvasRenderingContext2D | null;
+function labelWidth(text: string, size: number) {
+  if (typeof document === 'undefined') return textW(text,size);
+  ruler ??= document.createElement('canvas').getContext('2d');
+  if (!ruler) return textW(text,size);
+  ruler.font = size + 'px "Segoe UI", system-ui, sans-serif';
+  return Math.ceil(ruler.measureText(text).width);
+}
+
+function fitLabel(text: string, room: number, size: number) {
+  if (labelWidth(text,size) <= room) return text;
+  const chars = Array.from(text);
+  let lo = 0, hi = chars.length;
+  while (lo+1 < hi) {
+    const mid = (lo+hi) >> 1;
+    if (labelWidth(chars.slice(0,mid).join('')+'…',size) <= room) lo = mid;
+    else hi = mid;
+  }
+  return lo ? chars.slice(0,lo).join('')+'…' : '';
+}
+
+let gradientId = 0;
+function gradientLegend(root: SVGElement, c: ChartData, o: BarOptions, y: number): number {
+  if (!o.gradient || c.w < 85 || c.h < 68) return 0;
+  const compact = c.h < 145;
+  const size = compact ? 10 : 12;
+  const { stops, format } = o.gradient, min = stops[0].value, max = stops.at(-1)!.value;
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min >= max) return 0;
+  const number = scaleFormatter(Math.max(Math.abs(min),Math.abs(max)),format,o.language);
+  let digits = 2;
+  while (digits < 8 && number(min,digits) === number(max,digits)) digits++;
+  const left = number(min,digits), right = number(max,digits);
+  const id = 'pv-scale-' + (++gradientId);
+  const ramp = svg('linearGradient', {id}, ...stops.map(s =>
+    svg('stop', {offset: Math.max(0,Math.min(1,(s.value-min)/(max-min))), 'stop-color':s.color})));
+  const label = (text: string) => svg('text',{class:'pv-t',style:'font-size:'+size+'px',y:y+size+1},text);
+  const first = label(left), last = label(right);
+  const swatch = svg('rect',{y:y+1,height:compact ? 12 : 18,fill:'url(#'+id+')'});
+  const group = svg('g',{class:'pv-gradient-legend'},ramp,first,swatch,last);
+  root.append(group);
+  const x = labelWidth(left,size)+5;
+  const w = Math.min(72,c.w-x-labelWidth(right,size)-6);
+  if (w<16) { group.remove(); return 0; }
+  swatch.setAttribute('x',String(x));
+  swatch.setAttribute('width',String(w));
+  first.setAttribute('x','1');
+  last.setAttribute('x',String(x+w+4));
+  return compact ? 16 : 30;
+}
+
+function axisCaption(root: SVGElement, title: AxisTitle | undefined, x: number, y: number, room: number, vertical = false) {
+  if (!title || room < 24) return;
+  const width = labelWidth(title.text,title.size);
+  const compress = width>room-3 && width*0.88<=room-3;
+  root.append(svg('text', {
+    ...(compress ? {textLength:room-3, lengthAdjust:'spacingAndGlyphs'} : {}),
+    class:'pv-t pv-axis-title',x,y,'text-anchor':'middle',
+    style:'font-size:'+title.size+'px'+(title.color ? ';fill:'+title.color : ''),
+    ...(vertical ? { transform:'rotate(-90 '+x+' '+y+')' } : {}),
+  }, compress ? title.text : fitLabel(title.text,room-3,title.size), tip(title.text)));
+}
+
 /** Columns, bars, lines, areas and their mixtures. */
 export function axisChart(c: ChartData, o: BarOptions): SVGElement {
-  const { root, top } = frame(c), n = c.labels.length;
+  const { root, top: start } = frame(c), n = c.labels.length;
+  const below = o.gradient?.below;
+  const compact = !!o.horizontal && c.h < 145;
+  const legendY = compact && start === 4 ? 0 : start;
+  const legendSpace = gradientLegend(root,c,o,below ? c.h-21 : legendY);
+  const top = !below && legendSpace ? legendY+legendSpace : start;
+  const bottom = c.h - (below ? legendSpace : 0);
+  const roomForTitles = c.w >= 145 && (o.horizontal ? c.h >= 68 : bottom-top >= 100);
+  const titleFor = (title?: AxisTitle) => {
+    if (!title || !roomForTitles) return;
+    return compact ? {...title,size:Math.min(title.size,c.h < 100 ? 10 : 11)} : title;
+  };
+  const categoryTitle = o.hideCategory ? undefined : titleFor(o.categoryTitle);
+  const valueTitle = o.hideValues ? undefined : titleFor(o.valueTitle);
+  const catSpace = categoryTitle ? categoryTitle.size + (compact ? 6 : 8) : 0;
+  const valSpace = valueTitle ? valueTitle.size + (compact ? 3 : 7) : 0;
   const bars = c.series.filter(s => !s.line), lines = c.series.filter(s => s.line);
   const stack = o.stack ?? 'none', total = (i: number) => bars.reduce((t, s) => t + Math.abs(s.values[i] ?? 0), 0) || 1;
   const val = (s: Series, i: number) => { const v = s.values[i] ?? null; return v === null ? null : stack === 'full' ? v / total(i) : v; };
@@ -128,17 +243,73 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
   for (const r of o.refs ?? []) if (!r.second && r.band) for (const v of [...r.band.lo, ...r.band.hi]) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const fmt = stack === 'full' ? '0%' : main[0]?.format;
   if (o.horizontal) {
-    const lw = Math.min(c.w * 0.4, Math.max(20, ...c.labels.map(l => textW(l))) + 16), axis = 18, t = ticks(lo, hi, Math.max(2, Math.floor((c.w - lw) / 80)));
-    const x0 = lw, x1 = c.w - (o.labels && bars.length === 1 ? 52 : 26), a = t[0], z = t.at(-1)!, X = (v: number) => x0 + ((v - a) / (z - a || 1)) * (x1 - x0);
-    const rowH = Math.max(stack === 'none' ? 8 + 8 * bars.length : 18, (c.h - top - axis) / Math.max(1, n)), H = top + rowH * n + axis;
-    root.setAttribute('viewBox', `0 0 ${c.w} ${H}`);
-    root.setAttribute('height', String(Math.round(H)));
+    // Keep the category and the outside value in distinct columns, including
+    // when every bar points left. Use the formatted lengths, not just the sign.
+    const single = bars.length === 1;
+    const extent = Math.max(Math.abs(lo), Math.abs(hi));
+    const number = scaleFormatter(extent,fmt,o.language,o.displayUnits);
+    const formatBar = (v:number, series:Series) => {
+      if (single && stack !== 'full' && (o.gradient || o.displayUnits || o.precision != null)) {
+        return number(v, o.precision);
+      }
+      return Math.abs(v) < 10000 ? show(v,series.format) : short(v,series.format);
+    };
+    const axis = o.hideValues ? 3 : (compact ? 14 : 19)+valSpace;
+    const dense = (bottom - top - axis) < 16*n;
+    const fontSize = compact ? 10 : o.gradient && !dense ? 12 : 11;
+    const font = {style:'font-size:'+fontSize+'px'};
+    let neg = 0, pos = 0;
+    const outside = stack === 'none' || single;
+    if (o.labels && outside) for (const s of bars) for (const v of s.values) {
+      if (v == null) continue;
+      const space = labelWidth(formatBar(v,s),fontSize) + 9;
+      if (v < 0) neg = Math.max(neg,space); else pos = Math.max(pos,space);
+    }
+    const labelsFit = neg + pos + catSpace < c.w * .62;
+    if (!labelsFit) neg = pos = 0;
+    const categoryWidth = o.hideCategory ? 0 : Math.min((c.w-catSpace-neg-pos)*.40,
+      Math.max(20,...c.labels.map(l=>labelWidth(l,fontSize)))+16);
+    const lw = catSpace + categoryWidth;
+    const unitTicks = !!o.gradient || !!o.displayUnits;
+    const tick = (v:number) => unitTicks ? number(v,5) : short(v,fmt);
+    const pitch = unitTicks ? Math.max(58,labelWidth(number(-extent,0),fontSize)+8) : 85;
+    const target = Math.max(2,Math.min(unitTicks ? 5 : 12,Math.floor((c.w-lw-neg-pos)/pitch)));
+    const t = ticks(lo,hi,target), a = t[0], z = t.at(-1)!;
+    const leftTick = o.hideValues ? 0 : labelWidth(tick(a),fontSize)/2+5;
+    const rightTick = o.hideValues ? 0 : labelWidth(tick(z),fontSize)/2+5;
+    // A rounded tick beyond the most negative bar already provides room
+    // for part of its label. Reserve only the remaining width.
+    const available = Math.max(0,c.w-lw-neg-Math.max(pos,rightTick,5)-5);
+    const slack = available * Math.max(0,(lo-a)/(z-a||1));
+    const x0 = Math.max(lw+Math.max(0,neg-slack)+3,leftTick);
+    const x1 = Math.max(x0+1,c.w-Math.max(pos,rightTick,5));
+    const X = (v:number) => x0 + ((v-a)/(z-a||1))*(x1-x0);
+    const minRow = stack === 'none' ? (compact ? 5 : dense ? 6 : 8)+8*bars.length : compact ? 14 : 18;
+    const plotHeight = Math.max(minRow*n, bottom-top-axis);
+    const rowH = Math.min(Math.max(31,minRow), plotHeight / Math.max(1,n));
+    const rowStart = top+(plotHeight-rowH*n)/2;
+    const H = top+plotHeight+axis;
+    const totalHeight = H+(below ? legendSpace : 0);
+    if (below && legendSpace) root.querySelector('.pv-gradient-legend')!.setAttribute('transform', 'translate(0 '+(totalHeight-c.h)+')');
+    root.setAttribute('viewBox', `0 0 ${c.w} ${totalHeight}`);
+    root.setAttribute('height', String(Math.round(totalHeight)));
     root.setAttribute('preserveAspectRatio','xMinYMin meet');
     for (const r of o.refs ?? []) if (r.value !== undefined && r.value >= a && r.value <= z) root.append(svg('line', { x1: X(r.value), x2: X(r.value), y1: top, y2: H - axis, stroke: r.color, 'stroke-width': 1.5, ...(r.dash ? { 'stroke-dasharray': '4 3' } : {}) }, tip(r.label ?? '')), ...(r.label ? [svg('text', { x: X(r.value) + 3, y: top + 10, class: 'pv-t pv-lab', style: `fill:${r.color}` }, r.label)] : []));
-    for (const k of t) root.append(svg('line', { x1: X(k), x2: X(k), y1: top, y2: H - axis, class: 'pv-grid' }), svg('text', { x: X(k), y: H - 5, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, short(k, fmt)));
+    if (!o.hideValues) for (const k of t) root.append(
+      svg('line', { x1:X(k), x2:X(k), y1:top, y2:H-axis, class:'pv-grid' }),
+      svg('text', { x:X(k), y:H-valSpace-(compact ? 3 : 5), class:'pv-t', ...font, 'text-anchor':'middle' }, tick(k)));
+    if (categoryTitle) {
+      // In a shallow chart the caption can also use the space beside the
+      // ticks. The tick labels start well to its right.
+      const room = H-top;
+      const size = Math.max(9,Math.min(categoryTitle.size,categoryTitle.size*(room-4)/Math.max(1,labelWidth(categoryTitle.text,categoryTitle.size))));
+      const captionHeight = Math.min(room,Math.max(plotHeight,labelWidth(categoryTitle.text,size)+4));
+      axisCaption(root,{...categoryTitle,size},catSpace-(compact?4:6),top+captionHeight/2,captionHeight,true);
+    }
+    axisCaption(root,valueTitle,(x0+x1)/2,H-4,x1-x0);
     c.labels.forEach((l, i) => {
-      const y = top + i * rowH, g = svg('g', { class: o.picked?.size && !o.picked.has(i) ? 'pv-off' : '' });
-      g.append(svg('text', { x: lw - 6, y: y + rowH / 2 + 4, class: 'pv-t', 'data-category-index':i, 'text-anchor': 'end' }, clip(l, lw - 8), tip(l)));
+      const y = rowStart + i * rowH, g = svg('g', { class: o.picked?.size && !o.picked.has(i) ? 'pv-off' : '' });
+      if (!o.hideCategory) g.append(svg('text', { x:lw-6, y:y+rowH/2+4, class:'pv-t', ...font, 'data-category-index':i, 'text-anchor':'end' },fitLabel(l,categoryWidth-8,fontSize),tip(l)));
       let p = 0, m = 0;
       const bh = Math.min(rowH * 0.75, stack === 'none' ? rowH * 0.75 : 46), each = stack === 'none' ? bh / Math.max(1, bars.length) : bh, y0 = y + (rowH - bh) / 2;
       bars.forEach((s, k) => {
@@ -150,10 +321,10 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
         g.append(svg('rect', { x: Math.min(X(from), X(to)), y: yy, width: Math.max(0.5, Math.abs(X(to) - X(from))), height: hh, fill: s.colors?.[i] ?? s.color, ...(hv !== undefined ? { 'fill-opacity': 0.35 } : {}) }, tip(`${l}\n${s.name}: ${show(s.values[i], s.format)}${hv !== undefined ? ` (${show(hv, s.format)})` : ''}`)));
         if (hv) g.append(svg('rect', { x: Math.min(X(from), X(from + hv)), y: yy, width: Math.max(0.5, Math.abs(X(from + hv) - X(from))), height: hh, fill: s.colors?.[i] ?? s.color, 'pointer-events': 'none' }));
         if (o.labels && hh >= 9) {
-          const label = Math.abs(v) < 10000 ? show(s.values[i]!, s.format) : short(s.values[i]!, s.format);
-          const inside = stack !== 'none' && bars.length > 1;
-          if (!inside || Math.abs(X(to) - X(from)) > textW(label) + 4) g.append(svg('text', {
-            x: inside ? (X(from)+X(to))/2 : X(to) + (v >= 0 ? 3 : -3), y: yy + hh / 2 + 4,
+          const label = formatBar(s.values[i]!,s);
+          const inside = !outside || !labelsFit;
+          if (!inside || Math.abs(X(to) - X(from)) > labelWidth(label,fontSize) + 4) g.append(svg('text', {
+            x: inside ? (X(from)+X(to))/2 : X(to) + (v >= 0 ? 6 : -6), y: yy + hh / 2 + 4, ...font,
             'data-label-index':i,'data-label-series':c.series.indexOf(s),class: inside ? 'pv-t pv-on' : 'pv-t pv-lab', 'text-anchor': inside ? 'middle' : v >= 0 ? 'start' : 'end',
           },label));
         }
@@ -171,13 +342,16 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
     t = Array.from({length:high-low+1},(_,i) => 10 ** (low+i));
   }
   const a = t[0], z = t.at(-1)!;
-  const lw = o.hideValues ? 8 : Math.max(...t.map(k => textW(short(k, fmt)))) + 10;
+  const lw = o.hideValues ? 8 : valSpace + Math.max(...t.map(k => textW(short(k, fmt)))) + 10;
   let t2: number[] = [], rw = 8;
   if (seconds.length) { const [p, q] = span(seconds, false); t2 = ticks(p, q, t.length - 1); rw = Math.max(...t2.map(k => textW(short(k, seconds[0].format)))) + 10; }
   const x0 = lw, x1 = c.w - (o.hideValues ? 8 : rw), band = (x1 - x0) / Math.max(1, n), longest = Math.max(0, ...c.labels.map(l => textW(l)));
   const slant = longest > band * 0.95 && band >= 13, axis = o.hideCategory ? 4 : (slant ? Math.min(c.h * 0.3, longest * 0.71 + 14, 90) : 18) + (o.categoryGroups ? 18 : 0);
   const ratio = (v: number) => log ? (Math.log10(Math.max(a, v))-Math.log10(a))/(Math.log10(z)-Math.log10(a)) : (v - a) / (z - a || 1);
-  const y0 = c.h - axis, Y = (v: number) => y0 - ratio(v) * (y0 - top - 6);
+  const y0 = bottom - catSpace - axis;
+  axisCaption(root,categoryTitle,(x0+x1)/2,bottom-4,x1-x0);
+  axisCaption(root,valueTitle,valSpace-6,(top+y0)/2,y0-top,true);
+  const Y = (v: number) => y0 - ratio(v) * (y0 - top - 6);
   const Y2 = (v: number) => y0 - ((v - t2[0]) / (t2.at(-1)! - t2[0] || 1)) * (y0 - top - 6);
   if (!o.hideValues) {
     for (const k of t) root.append(svg('line', { x1: x0, x2: x1, y1: Y(k), y2: Y(k), class: 'pv-grid' }), svg('text', { x: x0 - 5, y: Y(k) + 4, class: 'pv-t pv-dim', 'text-anchor': 'end' }, log ? show(k) : short(k, fmt)));
@@ -187,7 +361,7 @@ export function axisChart(c: ChartData, o: BarOptions): SVGElement {
     for (let i=0; i<n;) {
       let end=i+1;
       while (end < n && o.categoryGroups[end] === o.categoryGroups[i]) end++;
-      root.append(svg('text',{x:x0+(i+end)*band/2,y:c.h-4,'text-anchor':'middle',class:'pv-t'},clip(o.categoryGroups[i],(end-i)*band-5)));
+      root.append(svg('text',{x:x0+(i+end)*band/2,y:bottom-catSpace-4,'text-anchor':'middle',class:'pv-t'},clip(o.categoryGroups[i],(end-i)*band-5)));
       i=end;
     }
   }

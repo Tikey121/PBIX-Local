@@ -1,6 +1,6 @@
 // Formatting rules: colours by gradient or by condition, data bars, icons, values picked by a formula.
 import { compare, DateTime, type Value } from 'daxlang';
-import { fieldOf, lit, literal, themeColor, type FieldExpr, type Json } from './report.js';
+import { fieldOf, lit, themeColor, type FieldExpr, type Json } from './report.js';
 
 /** An expression a rule reads, as the formula that works it out per row. */
 export interface Input { key: string; field: FieldExpr; ref?: string }
@@ -37,6 +37,30 @@ const mix = (a: string, b: string, t: number) => {
   return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * Math.max(0, Math.min(1, t)))).join(',')})`;
 };
 
+export interface GradientStop { color: string; value: number }
+
+/** The legend and the bar colours must use the very same stops and domain. */
+export function gradientOf(property: Json, look: Lookup, palette: string[]): GradientStop[] | undefined {
+  const e = property?.solid?.color?.expr ?? property?.solid?.color ?? property?.expr ?? property;
+  const rule = e?.FillRule?.FillRule;
+  const g = rule?.linearGradient2 ?? rule?.linearGradient3;
+  if (!g) return;
+  const got = look(e.FillRule.Input);
+  if (!got) return;
+  const stop = (s: Json, fallback: number): GradientStop => {
+    const raw = lit(s?.value);
+    return { color: colorOf(s?.color, look, palette) ?? '#ffffff', value: typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback };
+  };
+  const lo = stop(g.min, got.min), hi = stop(g.max, got.max);
+  return rule.linearGradient3 ? [lo, stop(g.mid, (lo.value + hi.value) / 2), hi] : [lo, hi];
+}
+
+export function gradientColor(stops: GradientStop[], x: number) {
+  const i = stops.length === 3 && x > stops[1].value ? 1 : 0;
+  const a = stops[i], b = stops[i + 1];
+  return mix(a.color, b.color, (x - a.value) / (b.value - a.value || 1));
+}
+
 /** A colour from a rule: a literal, a theme colour, a gradient over a value, cases, or a measure that returns one. */
 export function colorOf(c: Json, look: Lookup, palette: string[]): string | undefined {
   const e = c?.solid?.color?.expr ?? c?.solid?.color ?? c?.expr ?? c;
@@ -44,18 +68,11 @@ export function colorOf(c: Json, look: Lookup, palette: string[]): string | unde
   if (e.Literal) { const v = lit({ Literal: e.Literal }); return typeof v === 'string' ? hex(v, palette) : undefined; }
   if (e.ThemeDataColor) return themeColor(e.ThemeDataColor, palette);
   if (e.FillRule) {
-    const got = look(e.FillRule.Input), r = e.FillRule.FillRule ?? {};
-    const g = r.linearGradient2 ?? r.linearGradient3;
-    if (!got || !g) return undefined;
-    const x = num(got.value);
-    const stop = (s: Json, d: number) => { const raw = s?.value ? literal(String(s.value.Literal?.Value ?? s.value.expr?.Literal?.Value ?? '')) : null; return { c: colorOf(s?.color, look, palette) ?? '#ffffff', v: typeof raw === 'number' ? raw : d }; };
-    if (x === null) return r.nullColoringStrategy?.strategy?.Literal?.Value === "'asZero'" ? undefined : undefined;
-    const lo = stop(g.min, got.min), hi = stop(g.max, got.max);
-    if (r.linearGradient3) {
-      const mid = stop(g.mid, (lo.v + hi.v) / 2);
-      return x <= mid.v ? mix(lo.c, mid.c, (x - lo.v) / (mid.v - lo.v || 1)) : mix(mid.c, hi.c, (x - mid.v) / (hi.v - mid.v || 1));
-    }
-    return mix(lo.c, hi.c, (x - lo.v) / (hi.v - lo.v || 1));
+    const got = look(e.FillRule.Input);
+    const x = got && num(got.value);
+    if (x == null) return;
+    const stops = gradientOf(e, look, palette);
+    return stops && gradientColor(stops, x);
   }
   if (e.Conditional) {
     for (const k of e.Conditional.Cases ?? []) if (holds(k.Condition, look)) return colorOf(k.Value, look, palette);
