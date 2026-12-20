@@ -186,6 +186,21 @@ try{
    await control.press('ArrowRight');await ready(p)
    assert.notEqual(await control.getAttribute('aria-valuetext'),'25')
  })
+ await verify('Sales & Returns Sample v201912',5,async (p,info)=>{
+   const canvas=p.locator('.pv-stage > .pv-canvas')
+   assert.equal(await canvas.locator('.pv-page-image').evaluate(el=>getComputedStyle(el).backgroundSize),'100% 100%')
+   const button=info.visuals.find(v=>v.type==='actionButton'&&v.text.trim()==='Go Back')
+   const original=button.children.find(n=>n.cls==='tileSVG')
+   const icon=button.children.find(n=>n.cls==='content icon')
+   const local=canvas.locator('[data-vid="'+button.id+'"]')
+   const outer=await local.boundingBox()
+   const body=await local.locator('.pv-action-content:visible').boundingBox()
+   const glyph=await local.locator('.pv-action-content:visible .pv-action-icon').boundingBox()
+   const scale=outer.width/button.w
+   assert.ok(Math.abs((body.y-outer.y)/scale-(original.y-button.y))<1)
+   assert.ok(Math.abs(body.height/scale-original.h)<1)
+   assert.ok(Math.abs(glyph.width/scale-icon.w)<1 && Math.abs(glyph.height/scale-icon.h)<1)
+ })
  await verify('Life expectancy v202009',0,fixed)
  await verify('Life expectancy v202009',1,async p=>{
    const v=p.locator('.pv-v').filter({hasText:'Cholera Fatality Rate'}).filter({has:p.locator('.pv-kpi')})

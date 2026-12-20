@@ -811,8 +811,11 @@ class View {
         const layer = h('div', { class: 'pv-page-image', 'aria-hidden': true });
         layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;background-position:center;background-repeat:no-repeat';
         layer.style.backgroundImage = 'url("' + url + '")';
+        // Desktop fits a page backdrop to both canvas dimensions. Images
+        // placed as individual visuals have a different Fit policy.
         layer.style.backgroundSize = p.backdrop.sizing === 'fill' ? 'cover' :
-          p.backdrop.sizing === 'normal' ? 'auto' : 'contain';
+          p.backdrop.sizing === 'normal' ? 'auto' :
+          p.backdrop.sizing === 'fit' ? '100% 100%' : 'contain';
         if (p.backdrop.sizing === 'normal') {
           // Normal means native pixels in the logical report, before page fit.
           layer.style.width=p.w+'px';

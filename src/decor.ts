@@ -284,9 +284,17 @@ function actionIcon(v: Visual, style: ActionStyle, options: DecorOptions) {
   glyph.setAttribute('aria-hidden','true');
   glyph.style.color=style.iconColor;
   const margin = num(icon.padding,4);
-  const available = Math.min(v.h-num(icon.topMargin,margin)-num(icon.bottomMargin,margin),v.w-num(icon.leftMargin,margin)-num(icon.rightMargin,margin));
+  const vertical = num(icon.topMargin,margin)+num(icon.bottomMargin,margin);
+  const available = Math.min(v.h-vertical,v.w-num(icon.leftMargin,margin)-num(icon.rightMargin,margin));
   const size = Math.max(1,Math.min(available,style.fluent ? 20 : Infinity));
   glyph.style.width=glyph.style.height=px(size*scale);
+  if (v.titleShown && (v.title || v.titleExpr)) {
+    // Only the body below the container title is available to the icon.
+    glyph.style.height='min('+px(size*scale)+', max(1px, 100% - '+px(vertical*scale)+'))';
+    glyph.style.width='auto';
+    glyph.style.aspectRatio='1';
+    glyph.style.minWidth='0';
+  }
   if (shape==='custom') {
     const item=reportImage(icon.image), src=item && options.image(item);
     if (!src) return;
@@ -418,6 +426,8 @@ export function plainTitle(box: HTMLElement, v: Visual, options: DecorOptions): 
   const label=document.createElement('div');
   label.className='pv-decor-title';
   label.textContent=String(raw ?? '');
+  // A blank result of a dynamic title still occupies one line in Desktop.
+  if (!label.textContent.trim()) label.replaceChildren(document.createElement('br'));
   label.style.fontSize=px(pt(title.fontSize,14)*options.scale);
   label.style.color=paint(title.fontColor,options) ?? '#252423';
   label.style.backgroundColor=paint(title.background,options) ?? '';
