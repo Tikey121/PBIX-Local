@@ -1,4 +1,4 @@
-import { cell, Workbook, type ExportProgress } from './workbook.js';
+import { Workbook, type ExportProgress } from './workbook.js';
 
 /** This boundary intentionally accepts only the user's preview. No data model,
  * query, report title, tooltip, expression or original filename is needed. */
@@ -36,14 +36,13 @@ export async function screenWorkbook(blocks: readonly ScreenBlock[], options: Ex
     if (offset && widths.length === 1) widths[0] = Math.max(widths[0], Math.min(80,block.title.length + 4));
     // Neutral, unique worksheet names. Each worksheet corresponds exactly to
     // one checked block. Never include hidden sheets, slicers or filter metadata.
-    await book.sheet('View ' + (index + 1), widths, block.rows.length + offset, block.headerRows + offset, (i, refs) => {
-      if (i < offset) return cell('A1',block.title,titleStyle);
+    await book.sheet('View ' + (index + 1), widths, block.rows.length + offset, block.headerRows + offset, (i, write) => {
+      if (i < offset) return write(0,block.title,titleStyle);
       const heading = i < block.headerRows + offset;
       return block.rows[i - offset].map((item,k) => {
-        const address = refs[k] + (i + 1);
         const num = !heading && item.numeric ? displayedNumber(item.text) : undefined;
-        return num ? cell(address,num.v,book.styles.id(num.format))
-          : cell(address,item.text,heading ? book.header : 0);
+        return num ? write(k,num.v,book.styles.id(num.format))
+          : write(k,item.text,heading ? book.header : 0);
       }).join('');
     }, { signal: options.signal }, false);
     options.progress?.(index + 1, blocks.length);

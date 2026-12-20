@@ -1,4 +1,4 @@
-import { Workbook, cell, type ExportProgress } from './workbook.js';
+import { Workbook, type ExportProgress } from './workbook.js';
 import { DateTime, type Value } from 'daxlang';
 import type { Data } from './bind.js';
 import { show } from './charts.js';
@@ -40,17 +40,22 @@ export async function tableXlsx(o: TableXlsxOptions & ExportProgress): Promise<B
     const ref = o.refOf(x.label);
     const sample = d.rows.find(row => row[x.i] != null)?.[x.i];
     const style = book.styles.id(excelFormat(x.format, sample));
-    let width = Math.min(45, Math.max(10, x.label.length + 3));
+    let width = Math.min(80, Math.max(10, x.label.length + 3));
     for (let i = 0; i < Math.min(1000, d.rows.length); i++) {
       const row = d.rows[i];
       const f = x.measure >= 0 ? o.formatOf(x.measure, row) : x.format;
-      width = Math.min(45, Math.max(width, show(row[x.i], f).length + 3));
+      width = Math.min(140, Math.max(width, show(row[x.i], f).length + 3));
+    }
+    // Long descriptions can first appear well beyond the preview window.
+    for (let i = 1000; width < 140 && i < d.rows.length; i++) {
+      const value = d.rows[i][x.i];
+      if (typeof value === 'string') width = Math.min(140, Math.max(width, value.length + 3));
     }
     return { ...x, ref, style, width };
   });
   const td = o.paint ? document.createElement('td') : undefined;
-  await book.sheet(sheetName(o.metadata.visual || s.exportDataSheet, infoName), columns.map(c => c.width), d.rows.length+1, 1, (i, refs) => {
-    if (!i) return columns.map((c,k) => cell(refs[k]+'1', c.label, book.header)).join('');
+  await book.sheet(sheetName(o.metadata.visual || s.exportDataSheet, infoName), columns.map(c => c.width), d.rows.length+1, 1, (i, write) => {
+    if (!i) return columns.map((c,k) => write(k, c.label, book.header)).join('');
     const row = d.rows[i-1];
     let out = '';
     for (let k=0; k<columns.length; k++) {
@@ -65,7 +70,7 @@ export async function tableXlsx(o: TableXlsxOptions & ExportProgress): Promise<B
         font = color(td.style.color);
       }
       const style = back || font || format !== c.format ? book.styles.id(excelFormat(format, value), back, font) : c.style;
-      out += cell(refs[k]+(i+1), excelValue(value), style);
+      out += write(k, excelValue(value), style);
     }
     return out;
   },o);
@@ -84,11 +89,11 @@ export async function tableXlsx(o: TableXlsxOptions & ExportProgress): Promise<B
   const labelStyle = book.styles.id('General','FFF3F6FA','FF176B3A',true);
   const textStyle = book.styles.id('General','','',false,true);
   const dateStyle = book.styles.id('yyyy-mm-dd hh:mm:ss');
-  await book.sheet(infoName,[28,105],entries.length,0,i => {
+  await book.sheet(infoName,[28,105],entries.length,0,(i, write) => {
     const [name,value] = entries[i];
-    return cell('A'+(i+1),name,labelStyle) + (value instanceof Date
-      ? cell('B'+(i+1),value.getTime()/86400000+25569,dateStyle)
-      : cell('B'+(i+1),value,textStyle));
+    return write(0,name,labelStyle) + (value instanceof Date
+      ? write(1,value.getTime()/86400000+25569,dateStyle)
+      : write(1,value,textStyle));
   },{},false);
   o.signal?.throwIfAborted();
   return book.finish();

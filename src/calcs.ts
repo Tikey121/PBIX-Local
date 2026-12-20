@@ -22,9 +22,16 @@ function column(name: string, vals: Value[]): Column {
 }
 
 /** Each calculation worked out on each row: `rows` start with the group values, then the measures. */
-export function visualCalcs(groups: string[], measures: string[], rows: Value[][], calcs: { label: string; expression: string }[]): { values: Value[][]; errors: (string | undefined)[] } {
+export function visualCalcs(groups: string[], measures: string[], rows: Value[][], calcs: { label: string; expression: string }[], aliases: string[] = []): { values: Value[][]; errors: (string | undefined)[] } {
   const names = [...groups, ...measures], cols: Column[] = [column('__i', rows.map((_, i) => i))];
   names.forEach((n, k) => cols.push(column(n, rows.map(r => r[k] ?? null))));
+  // Renaming a measure can leave the original query reference in visual DAX.
+  const taken = new Set(cols.map(c => c.name.toLowerCase()));
+  aliases.forEach((alias, k) => {
+    if (!alias || taken.has(alias.toLowerCase())) return;
+    taken.add(alias.toLowerCase());
+    cols.push(column(alias, rows.map(r => r[groups.length + k] ?? null)));
+  });
   const model: Model = { tables: [{ name: T, rows: rows.length, columns: cols }], measures: [], relationships: [], functions: FUNCTIONS };
   const errors: (string | undefined)[] = calcs.map(() => undefined);
   const values = rows.map(() => calcs.map(() => null as Value));

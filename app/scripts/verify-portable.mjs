@@ -13,7 +13,7 @@ const executable = path.resolve(root, process.env.PBIX_BUILD_OUTPUT || 'release-
 const samples = path.resolve(process.env.PBIX_SAMPLES || path.join(root, '..', 'samples'))
 fs.mkdirSync(path.join(root, 'test-output'), { recursive: true })
 const profile = fs.mkdtempSync(path.join(root, 'test-output', 'portable-profile-'))
-const childEnvironment = { ...process.env, ELECTRON_ENABLE_LOGGING: '1' }
+const childEnvironment = { ...process.env, PBIX_TEST_HIDDEN: '1', ELECTRON_ENABLE_LOGGING: '1' }
 delete childEnvironment.ELECTRON_RUN_AS_NODE
 delete childEnvironment.ELECTRON_NO_ASAR
 const child = spawn(executable, [

@@ -8,8 +8,8 @@ import {zipSync, strToU8, unzipSync, strFromU8} from 'fflate'
 const out = path.resolve(import.meta.dirname,'..','test-output')
 const samples = path.resolve(process.env.PBIX_SAMPLES || path.join(out,'..','..','samples'))
 
-export function fixture() {
-  const raw = Array.from({length:86},(_,i)=>['Entry '+String(i+1).padStart(3,'0'),(10+i+0.372619).toFixed(6),'Keep','HIDE_COL_'+i])
+export function fixture(count=86, description='') {
+  const raw = Array.from({length:count},(_,i)=>['Entry '+String(i+1).padStart(String(count).length+1,'0')+(i===count-1 ? description : ''),(10+i+0.372619).toFixed(6),'Keep','HIDE_COL_'+i])
   raw.push(['HIDE_ROW__SECRET', '33331.56789','Excluded','HIDE_CELL_PRIVATE'])
   const table='HIDE_MODEL_NAME'
   const column=(name,dataType)=>({name,dataType,type:'calculatedTableColumn',sourceColumn:'['+name+']'})
@@ -56,7 +56,7 @@ export async function light(page, dest, check = true) {
 export async function inspectLight(page, dest) {
   await page.goto(pathToFileURL(dest).href)
   await ready(page)
-  assert.equal(await page.locator('.pv-tabs,[role=tablist],[role=tab],.pv-try,.pv-xlsx,.pv-matrix-export,.pv-side').count(),0)
+  assert.equal(await page.locator('.pv-tabs,[role=tablist],[role=tab],.pv-try,.pv-side').count(),0)
   assert.ok(await page.locator('.screen-excel').isVisible())
 }
 
@@ -129,7 +129,72 @@ export async function verifyPrivacy(page, prefix) {
   console.log(prefix, 'scroll, selection, hidden cells, technical fields, display precision OK')
 }
 
+async function visualFile(page, selector, file) {
+  const button=page.locator(selector).first()
+  await button.focus()
+  await button.hover()
+  const bounds=await button.evaluate(el=>{
+    const scroll=el.parentElement.nextElementSibling
+    const check=()=>{
+      const rect=el.getBoundingClientRect()
+      const heading=scroll.querySelector('thead th').getBoundingClientRect()
+      return rect.bottom<=scroll.getBoundingClientRect().top+0.5 &&
+        rect.bottom<=heading.top+0.5 && el.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2))
+    }
+    const top=scroll.scrollTop
+    const ok=check()
+    scroll.scrollTop=scroll.scrollHeight
+    const after=check()
+    scroll.scrollTop=top
+    return ok && after
+  })
+  assert.ok(bounds,file+' Excel action should be accessible outside the header')
+  const name=await download(page,button,file)
+  assert.match(name,/\.xlsx$/i)
+  const bytes=fs.readFileSync(file)
+  const book=new ExcelJS.Workbook()
+  await book.xlsx.load(bytes)
+  const parts=unzipSync(bytes)
+  const xml=strFromU8(parts['xl/worksheets/sheet1.xml'])
+  assert.doesNotMatch(xml,/<f[ >]|<hyperlink/)
+  assert.ok(book.worksheets[0].rowCount>1)
+  return {book,xml,styles:strFromU8(parts['xl/styles.xml'])}
+}
+
+async function verifyLongTable(page,create) {
+  const description=' =1+2 <описание & отзыв> 🍞 風'.repeat(220)
+  const count=2500
+  if(await page.locator('.close-button').count()) await page.locator('.close-button').click()
+  await page.locator('input[accept]').setInputFiles(fixture(count,description))
+  await ready(page)
+  assert.equal(await page.locator('.pv-table tbody tr').count(),500)
+  const dest=path.join(out,'long-text-light.html')
+  await light(page,dest)
+  const test=await create(true)
+  try {
+    await inspectLight(test,dest)
+    await test.setViewportSize({width:320,height:800})
+    await ready(test)
+    const saved=await visualFile(test,'.pv-xlsx',path.join(out,'long-text-light.xlsx'))
+    const original=await visualFile(page,'.pv-xlsx',path.join(out,'long-text-app.xlsx'))
+    assert.equal(saved.xml,original.xml)
+    assert.equal(saved.styles,original.styles)
+    assert.doesNotMatch(saved.xml,/HIDE_ROW__SECRET/)
+    const sheet=saved.book.worksheets[0]
+    assert.equal(sheet.rowCount,count+1)
+    assert.equal(sheet.getColumn(1).width,140)
+    assert.equal(sheet.getRow(count+1).height,409)
+    assert.equal(sheet.getCell(count+1,1).alignment.wrapText,true)
+    for(let i=0;i<count;i++){
+      assert.equal(sheet.getCell(i+2,1).value,'Entry '+String(i+1).padStart(5,'0')+(i===count-1 ? description : ''))
+      assert.equal(sheet.getCell(i+2,2).value,Number((10+i+0.372619).toFixed(6)))
+    }
+    console.log('Long filtered table: 2500 rows, late text, XML, styles and 320px controls OK')
+  } finally {await test.close()}
+}
+
 export async function verifyLight(page, create) {
+  await verifyLongTable(page,create)
   const input=page.locator('input[accept]')
   for (const sample of ['store-sales','supply-chain','adventure-works']) {
     if(await page.locator('.close-button').count()) await page.locator('.close-button').click()
@@ -151,6 +216,17 @@ export async function verifyLight(page, create) {
     const test=await create(true)
     try {
       await inspectLight(test,dest)
+      if (sample!=='store-sales') {
+        const selector=sample==='supply-chain'?'.pv-xlsx':'.pv-matrix-export'
+        const original=await visualFile(page,selector,path.join(out,sample+'-full-app.xlsx'))
+        const saved=await visualFile(test,selector,path.join(out,sample+'-full-light.xlsx'))
+        assert.equal(saved.xml,original.xml)
+        assert.equal(saved.styles,original.styles)
+        if (sample==='supply-chain') {
+          assert.match(saved.xml,/France/)
+          assert.doesNotMatch(saved.xml,/SouthAfrica|USA|Greater China/)
+        }
+      }
       for(const lang of ['EN','RU']) {
         await test.getByRole('button',{name:lang,exact:true}).click()
         await ready(test)
@@ -178,6 +254,8 @@ export async function verifyLight(page, create) {
         assert.doesNotMatch(collapsed.xml,/Warehouse/)
         await test.locator('.pv-exp').first().click()
         await test.getByText('Warehouse',{exact:true}).waitFor()
+        const matrix=await visualFile(test,'.pv-matrix-export',path.join(out,sample+'-expanded-full.xlsx'))
+        assert.match(matrix.xml,/Warehouse/)
         const expanded=await screenFile(test,path.join(out,sample+'-expanded.xlsx'))
         assert.match(expanded.xml,/Warehouse/)
         assert.doesNotMatch(expanded.xml,/22417419\.6939/)

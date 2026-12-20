@@ -9,7 +9,10 @@ export function readPackage(b: Uint8Array): Package | undefined {
   try {
     const j = JSON.parse(decodeText(b).replace(/^﻿/, ''));
     const maps: Json[] = j.capabilities?.dataViewMappings ?? [];
-    return { name: j.visual?.displayName ?? j.visual?.name ?? '', js: String(j.content?.js ?? ''), css: String(j.content?.css ?? ''), capabilities: j.capabilities ?? {}, apiVersion: j.apiVersion, r: maps.some(m => m.scriptResult) };
+    // Some PBIX packages store the SDK's ellipsis as a literal question
+    // mark, making its removeEllipses regular expression invalid.
+    const js = String(j.content?.js ?? '').replaceAll(String.raw`/(?)|(\.\.\.)/g`, String.raw`/(…)|(\.\.\.)/g`);
+    return { name: j.visual?.displayName ?? j.visual?.name ?? '', js, css: String(j.content?.css ?? ''), capabilities: j.capabilities ?? {}, apiVersion: j.apiVersion, r: maps.some(m => m.scriptResult) };
   } catch { return undefined; }
 }
 
@@ -134,7 +137,10 @@ const BOOT = String.raw`
         // Version 1 visuals are wrapped by the adapter of their interface version.
         var api = (window.powerbi.extensibility.visualApiVersions || []).find(function (a) { return a.version === plugins[key].apiVersion; });
         visual = api && typeof api.overloads === 'function' ? api.overloads(made, window.__host) : made;
-        if (visual && typeof visual.init === 'function') visual.init({ element: window.jQuery ? window.jQuery(el) : el, host: window.__host, viewport: vp, style: {} });
+        // Modern plugins initialise in create(). Their private init methods (e.g. WordCloud)
+        // may expect a DOM element, not the jQuery wrapper of the legacy lifecycle.
+        var modern = parseInt(plugins[key].apiVersion, 10) >= 2;
+        if (!modern && visual && typeof visual.init === 'function') visual.init({ element: window.jQuery ? window.jQuery(el) : el, host: window.__host, viewport: vp, style: {} });
       }
       var opts = { dataViews: [dv], viewport: vp, type: 62, viewMode: 0, editMode: 0, operationKind: 0, jsonFilters: [], isInFocus: false };
       if (visual.update.length === 0 || visual.onDataChanged) { if (visual.onDataChanged) visual.onDataChanged({ dataViews: [dv] }); if (visual.onResizing) visual.onResizing(vp); else visual.update(opts); }

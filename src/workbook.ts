@@ -32,6 +32,15 @@ class Styles {
   private fillIds = new Map<string, number>();
   private cache = new Map<string, number>();
   private xfs: string[] = [];
+  private wrapped = new Map<number, number>();
+  wrap(id: number) {
+    const existing = this.wrapped.get(id);
+    if (existing !== undefined) return existing;
+    if (this.xfs.length >= 63000) throw new Error('Excel style limit exceeded');
+    const wrapped = this.xfs.push(this.xfs[id].replace('wrapText="0"', 'wrapText="1"')) - 1;
+    this.wrapped.set(id, wrapped);
+    return wrapped;
+  }
   constructor() { this.id(); }
   id(format = 'General', back = '', font = '', bold = false, wrap = false) {
     const key = JSON.stringify([format, back, font, bold, wrap]);
@@ -51,7 +60,8 @@ class Styles {
     }
     const id = this.xfs.length;
     this.cache.set(key, id);
-    this.xfs.push(`<xf xfId="0" numFmtId="${f}" fontId="${this.fontIds.get(tag) ?? 0}" fillId="${this.fillIds.get(back) ?? 0}" borderId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="${Number(wrap)}"/></xf>`);
+    if (wrap) this.wrapped.set(id, id);
+    this.xfs.push(`<xf xfId="0" numFmtId="${f}" fontId="${this.fontIds.get(tag) ?? 0}" fillId="${this.fillIds.get(back) ?? 0}" borderId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="${Number(wrap)}"/></xf>`);
     return id;
   }
   toXml() {
@@ -59,6 +69,29 @@ class Styles {
     const formats = [...this.formats].map(([format,id]) => `<numFmt numFmtId="${id}" formatCode="${xml(format)}"/>`);
     return `<styleSheet xmlns="${ns}">${list('numFmts',formats)}${list('fonts',this.fonts)}${list('fills',this.fills)}<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>${list('cellXfs',this.xfs)}<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   }
+}
+
+// Excel widths use the default font's digit width. Leave space for wider
+// glyphs and word boundaries. Height is capped, the underlying text is not.
+function wrappedLines(text: string, width: number) {
+  const limit = Math.max(1, Math.floor((width - 1) * 0.85));
+  if (text.length <= limit && !/[\r\n\t\u2e80-\uffff]/.test(text)) return 1;
+  let lines = 0;
+  for (const line of text.split(/\r\n?|\n/)) {
+    let used = 0, word = 0;
+    lines++;
+    for (const ch of line) {
+      const size = ch === '\t' ? 4 : ch >= '\u2e80' ? 2 : 1;
+      if (used + size > limit) {
+        lines++;
+        used = word + size <= limit ? word : 0;
+        word = used;
+      }
+      used += size;
+      word = ch === ' ' || ch === '\t' ? 0 : word + size;
+    }
+  }
+  return lines;
 }
 
 /** Write one part at a time. Only compressed chunks and the current batch stay live. */
@@ -78,7 +111,7 @@ export class Workbook {
   }
   private put(path: string, text: string) { this.part(path).push(strToU8(doc + text), true); }
   async sheet(name: string, widths: number[], count: number, headerRows: number,
-      row: (index: number, addresses: string[]) => string, report: ExportProgress = {}, filter = true) {
+      row: (index: number, write: (column: number, value: Parameters<typeof cell>[1], style: number) => string) => string, report: ExportProgress = {}, filter = true) {
     if (!widths.length || widths.length > 16384 || count > 1048576) throw new Error('Invalid Excel dimensions');
     const file = this.part('xl/worksheets/sheet' + this.names.push(name) + '.xml');
     const cols = widths.map((w,i) => `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('');
@@ -88,7 +121,18 @@ export class Workbook {
     file.push(strToU8(doc + `<worksheet xmlns="${ns}"><dimension ref="${range}"/><sheetViews><sheetView workbookViewId="0" showGridLines="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="20"/><cols>${cols}</cols><sheetData>`));
     let batch = '', last = performance.now();
     for (let i = 0; i < count; i++) {
-      batch += '<row r="' + (i+1) + '"' + (i < headerRows ? ' ht="28" customHeight="1"' : '') + '>' + row(i, refs) + '</row>';
+      let height = i < headerRows ? 28 : 20;
+      const contents = row(i, (column, value, style) => {
+        if (typeof value === 'string') {
+          const lines = wrappedLines(value, widths[column] - (i < headerRows && filter ? 3 : 0));
+          style = this.styles.wrap(style);
+          if (lines > 1) {
+            height = Math.max(height, Math.min(409, 4 + 17 * lines));
+          }
+        }
+        return cell(refs[column] + (i+1), value, style);
+      });
+      batch += '<row r="' + (i+1) + '"' + (height > 20 ? ' ht="' + height + '" customHeight="1"' : '') + '>' + contents + '</row>';
       if (batch.length >= 192 * 1024 || i === count - 1) {
         file.push(strToU8(batch));
         batch = '';

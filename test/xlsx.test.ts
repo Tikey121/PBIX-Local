@@ -55,3 +55,15 @@ it.each([
   expect(table.name).not.toMatch(/^history$|^'|'$|[\\/*?:[\]]|\uFFFD/i);
   expect(table.name.length).toBeLessThanOrEqual(31);
 });
+
+it('keeps the entire Excel limit and rejects longer text instead of truncating it', async () => {
+  const book = new Workbook();
+  const text = '表'.repeat(32767);
+  await book.sheet('Data',[80],1,0,(_,write) => write(0,text,0));
+  const result = new ExcelJS.Workbook();
+  await result.xlsx.load(Buffer.from(await book.finish().arrayBuffer()));
+  const sheet = result.worksheets[0];
+  expect(sheet.getCell('A1').value).toBe(text);
+  expect(sheet.getRow(1).height).toBe(409);
+  expect(() => cell('A1', text+'x', 0)).toThrow(/32,767/);
+});

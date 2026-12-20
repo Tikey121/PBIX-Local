@@ -497,14 +497,14 @@ export function treemap(c: ChartData, o: BarOptions): SVGElement {
 }
 
 export interface Dot { x: number; y: number; size: number | null; label: string; color: string; tip: string }
-export function scatter(dots: Dot[], w: number, h: number, fx?: string, fy?: string): SVGElement {
+export function scatter(dots: Dot[], w: number, h: number, fx?: string, fy?: string, labels?: string[]): SVGElement {
   const root = svg('svg', { viewBox: `0 0 ${w} ${h}`, width: w, height: h, role: 'img', class: 'pv-svg' });
   if (!dots.length) return root;
   const ex = (k: 'x' | 'y') => [Math.min(...dots.map(d => d[k])), Math.max(...dots.map(d => d[k]))] as const;
-  const [ax, bx] = ex('x'), [ay, by] = ex('y'), tx = ticks(ax > 0 && ax < bx * 0.4 ? 0 : ax, bx, Math.max(2, Math.floor(w / 90))), ty = ticks(ay > 0 && ay < by * 0.4 ? 0 : ay, by, Math.max(2, Math.floor(h / 45)));
+  const [ax, bx] = ex('x'), [ay, by] = ex('y'), tx = labels ? [-0.5, labels.length-0.5] : ticks(ax > 0 && ax < bx * 0.4 ? 0 : ax, bx, Math.max(2, Math.floor(w / 90))), ty = ticks(ay > 0 && ay < by * 0.4 ? 0 : ay, by, Math.max(2, Math.floor(h / 45)));
   const lw = Math.max(...ty.map(k => textW(short(k, fy)))) + 10, X = (v: number) => lw + ((v - tx[0]) / (tx.at(-1)! - tx[0] || 1)) * (w - lw - 14), Y = (v: number) => h - 20 - ((v - ty[0]) / (ty.at(-1)! - ty[0] || 1)) * (h - 32);
   for (const k of ty) root.append(svg('line', { x1: lw, x2: w - 14, y1: Y(k), y2: Y(k), class: 'pv-grid' }), svg('text', { x: lw - 5, y: Y(k) + 4, class: 'pv-t pv-dim', 'text-anchor': 'end' }, short(k, fy)));
-  for (const k of tx) root.append(svg('text', { x: X(k), y: h - 5, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, short(k, fx)));
+  for (const k of labels ? labels.map((_,i)=>i) : tx) root.append(svg('text', { x: X(k), y: h - 5, class: 'pv-t pv-dim', 'text-anchor': 'middle' }, labels?.[k] ?? short(k, fx)));
   const big = Math.max(...dots.map(d => Math.abs(d.size ?? 0))), rad = (d: Dot) => (d.size === null || !big ? 5 : 3 + Math.sqrt(Math.abs(d.size) / big) * Math.min(w, h) * 0.06);
   for (const d of [...dots].sort((p, q) => rad(q) - rad(p))) root.append(svg('circle', { cx: X(d.x), cy: Y(d.y), r: rad(d), fill: d.color, 'fill-opacity': 0.75, class: 'pv-slice' }, tip(d.tip)));
   return root;

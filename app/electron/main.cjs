@@ -74,6 +74,8 @@ async function createWindow() {
     backgroundColor: '#20282e',
     title: 'PBIX Local',
     webPreferences: {
+      offscreen: process.env.PBIX_TEST_HIDDEN === '1',
+      backgroundThrottling: process.env.PBIX_TEST_HIDDEN !== '1',
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -85,7 +87,7 @@ async function createWindow() {
       ({ url }, done) => done({ cancel: new URL(url).origin !== localOrigin }),
     )
   }
-  window.once('ready-to-show', () => window.show())
+  if (process.env.PBIX_TEST_HIDDEN !== '1') window.once('ready-to-show', () => window.show())
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (!offlineOnly && /^https?:\/\//i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }

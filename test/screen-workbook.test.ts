@@ -37,3 +37,24 @@ it('does not emit empty or cancelled workbooks', async () => {
   const block={title:'', headerRows:0, rows:[[{text:'One'}]]};
   await expect(screenWorkbook([block,block],{signal:job.signal,progress:()=>job.abort()})).rejects.toMatchObject({name:'AbortError'});
 });
+
+it('wraps multiline titles and cells without altering text, formulas or number formats', async () => {
+  const note = '=SUM(A1) & <пример>\n漢字 🍞\n\n  конец  ';
+  const block = {
+    title:'Длинное название '.repeat(12), headerRows:1,
+    rows:[[{text:'Комментарий\nпользователя'},{text:'Итого'}],
+      [{text:note},{text:'$1,203.40',numeric:true}]],
+  };
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(Buffer.from(await (await screenWorkbook([block])).arrayBuffer()));
+  const sheet = book.worksheets[0];
+  for (const row of [1,2,3]) {
+    expect(sheet.getCell(row,1).alignment.wrapText).toBe(true);
+    expect(sheet.getRow(row).height).toBeGreaterThan(28);
+  }
+  expect(sheet.getCell('A2').font.bold).toBe(true);
+  expect(sheet.getCell('A3').value).toBe(note);
+  expect(sheet.getCell('A3').alignment.vertical).toBe('top');
+  expect(sheet.getCell('B3').value).toBe(1203.4);
+  expect(sheet.getCell('B3').numFmt).toBe('"$"#,##0.00');
+});

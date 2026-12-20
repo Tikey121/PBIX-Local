@@ -30,6 +30,22 @@ export interface Data {
  * compatibility shim local to each daxlang store, including role-specific ones.
  * The check stays lazy: large columns can be owned exclusively by the worker. */
 function shareUnknownMembers(engine: Engine): Engine {
+  // Running-total quick measures use a lexicographic cursor in FILTER.
+  // Keep the original expressions intact for the formula inspector.
+  const evaluate = engine.eval.bind(engine);
+  engine.eval = (n, env) => {
+    if (n.k !== 'call' || (n.fn !== 'ISONORAFTER' && n.fn !== 'ISAFTER')) return evaluate(n, env);
+    const args = n.args;
+    if (!args.length || args.length % 3 === 1) return evaluate(n, env);
+    for (let i = 0; i < args.length; i += 3) {
+      const order = args[i+2];
+      const dir = order?.k === 'name' && !order.quoted ? order.name.toUpperCase() : order ? '' : 'ASC';
+      if (!args[i] || !args[i+1] || (dir !== 'ASC' && dir !== 'DESC')) return evaluate(n, env);
+      const diff = compare(engine.val(args[i], env), engine.val(args[i+1], env));
+      if (diff) return dir === 'DESC' ? diff < 0 : diff > 0;
+    }
+    return n.fn === 'ISONORAFTER';
+  };
   type Table = Engine['store']['tabs'][number];
   const seen = new Set<Table>();
   for (const table of engine.store.tabs) {
@@ -310,26 +326,51 @@ export class Binding {
       for (const p of list) { const ref = this.columnOf(p.field)!; const c = this.col(ref);
         groups.push({ label: p.label, ref, format: c?.format ?? (c?.type === 'int' ? '0' : undefined), category: c?.category }); }
     }
+    const aliases: string[] = [];
     for (const r of roles) for (const p of v.roles[r] ?? []) {
       const expression = this.expressionOf(p.field);
-      if (expression) { measures.push({ label: p.label, role: r, format: this.formatOf(p.field), category: this.categoryOf(p.field) }); exprs.push({ name: p.label, expression }); }
+      if (expression) { aliases.push(p.ref.slice(p.ref.indexOf(".")+1)); measures.push({ label: p.label, role: r, format: this.formatOf(p.field), category: this.categoryOf(p.field) }); exprs.push({ name: p.label, expression }); }
     }
     // Visual calculations come after the measures, worked out over the rows below.
-    const calcs: { label: string; expression: string }[] = [];
-    for (const r of roles) for (const p of v.roles[r] ?? []) if (p.field.kind === 'calc') calcs.push({ label: p.label, expression: p.field.expression });
+    const calcs: { label: string; expression: string; role: string }[] = [];
+    for (const r of roles) for (const p of v.roles[r] ?? []) if (p.field.kind === 'calc') calcs.push({ role:r, label: p.label, expression: p.field.expression });
     let missed = 0;
     const extra = after.map(f => ({ f, expression: this.expressionOf(f.field) })).filter(x => x.expression);
     missed += after.length - extra.length;
     // Measures whose format is worked out row by row also bring their format along.
     const more: { key: string; expression: string; formatOf?: string }[] = [...(opts.extra ?? [])];
     measures.forEach((m, i) => { const name = this.dynamicFormat(exprs[i]!.expression); if (name) more.push({ key: `fmt:${i}`, expression: exprs[i]!.expression, formatOf: name }); });
+    // A matrix requests each sibling set under its parent's context.
+    // Query the parent measure there, and average child measures in each
+    // row's context. No summing of displayed ratios or rounded values.
+    const helpers: { name:string; index?:number; value?:Value }[] = [];
+    if (v.type === 'pivotTable' && !v.roles.Columns?.length) {
+      const next = v.roles.NextRow?.[0]?.field, child = next && this.columnOf(next);
+      for (const calc of calcs) {
+        const expand = /^\s*EXPAND\(\s*AVERAGE\(\[([^\]]+)\]\)\s*,\s*ROWS\s*\)\s*$/i.exec(calc.expression);
+        const collapse = /\bCOLLAPSE\(\s*\[([^\]]+)\]\s*,\s*ROWS\s*\)/i.exec(calc.expression);
+        const match = expand || collapse;
+        if (!match || calc.expression.includes('"')) continue;
+        const i = measures.findIndex((m,k) => [m.label,aliases[k]].some(x=>x.toLowerCase()===match[1].toLowerCase()));
+        if (i < 0) continue;
+        const expression = exprs[i].expression, name = '__pvAxis'+helpers.length;
+        if (expand && child) {
+          helpers.push({name,index:more.length});
+          more.push({key:name,expression:`AVERAGEX(VALUES(${q(child.table)}${b(child.column)}), ${expression})`});
+        } else helpers.push({name,value:collapse && groups.length ? this.engine.scalar(expression, ctx, this.ms) : null});
+        calc.expression = calc.expression.replace(match[0], b(name));
+      }
+    }
     const res = this.engine.query(groups.map(g => g.ref), [...exprs, ...extra.map(x => ({ name: 'f', expression: x.expression! })), ...more.map(x => ({ name: x.key, expression: x.expression, formatOf: x.formatOf, aside: true }))], ctx, { max: opts.max, ms: this.ms, keepEmpty: more.length > 0 && !exprs.length });
     measures.forEach((m, i) => { m.error = res.errors[i]; });
     let rows = res.rows;
     if (calcs.length) {
-      const nm = measures.length, done = visualCalcs(groups.map(g => g.label), measures.map(m => m.label), rows, calcs);
+      const nm = measures.length, width = groups.length + nm;
+      const inputs = helpers.length ? rows.map(row => [...row.slice(0,width), ...helpers.map(h => h.index == null ? h.value ?? null : row[width + extra.length + h.index])]) : rows;
+      const done = visualCalcs(groups.map(g => g.label), [...measures, ...helpers.map(h=>({label:h.name}))].map(m => m.label), inputs, calcs, aliases);
+      for (const h of helpers) if (h.index != null && res.errors[nm+extra.length+h.index]) throw new DaxError(res.errors[nm+extra.length+h.index]!);
       rows = rows.map((r, i) => [...r.slice(0, groups.length + nm), ...done.values[i]!, ...r.slice(groups.length + nm)]);
-      calcs.forEach((c, k) => measures.push({ label: c.label, role: 'Values', error: done.errors[k] }));
+      calcs.forEach((c, k) => measures.push({ label: c.label, role: c.role, error: done.errors[k] }));
       res.errors.splice(nm, 0, ...done.errors);
     }
     const w = groups.length + measures.length;

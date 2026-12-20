@@ -1,4 +1,6 @@
 // Local comparison only. The output directory includes complete report payloads.
+import ExcelJS from 'exceljs'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -26,18 +28,12 @@ async function shot(page, output) {
     const boxes = Array.from(el.querySelectorAll(':scope > [data-vid]'),
       v => [v.dataset.vid, v.offsetLeft, v.offsetTop, v.offsetWidth, v.offsetHeight])
     const warnings = Array.from(el.querySelectorAll('.pv-warn,.pv-wait,.pv-flag,.pv-inner > .pv-small'),
-      v => v.textContent.slice(0,90) || v.title)
+      v => v.title || v.textContent.slice(0,140))
     const rect = el.getBoundingClientRect()
-    // Full Excel actions are intentionally absent in Light. Compare the
-    // rendered report text only, leaving the original DOM and snapshot intact.
-    const tools = [...el.querySelectorAll('.pv-tabletools')]
-    const visibility = tools.map(item=>item.style.visibility)
-    try {
-      for (const item of tools) item.style.visibility='hidden'
-      return { width: rect.width, height: rect.height, boxes, warnings, text: el.innerText }
-    } finally {
-      tools.forEach((item,i)=>{ item.style.visibility=visibility[i] })
-    }
+    // A product name such as "Infinity zip 100" is valid report text.
+    const invalid = [...el.querySelectorAll('td,th,.pv-value,svg text')].some(node=>
+      /^[£$€¥+-]?\s*(?:NaN|Infinity)\s*%?$/i.test(node.textContent.trim()))
+    return {width:rect.width,height:rect.height,boxes,warnings,text:el.innerText,invalid}
   })
   await canvas.screenshot({ path: output, animations: 'disabled', timeout: 30000 })
   return details
@@ -63,7 +59,7 @@ function sourceBoxes(page) {
 
 export async function compareReports(filenames, desktop) {
   assert.ok(filenames.length, 'Supply at least one PBIX')
-  const dest = path.resolve(root, 'test-output', desktop ? 'desktop-layout' : 'layout')
+  const dest = path.resolve(process.env.PBIX_QA_DIR || path.join(root, 'test-output', desktop ? 'desktop-layout' : 'layout'))
   fs.mkdirSync(dest,{ recursive: true })
   const srv = desktop ? null : await preview({root, preview: {host: '127.0.0.1',port: 0,open: false}})
   const origin = desktop ? new URL(desktop.url()).origin : 'http://127.0.0.1:' + srv.httpServer.address().port
@@ -88,9 +84,12 @@ export async function compareReports(filenames, desktop) {
       summary.push(info)
       const app = desktop || await create(false, errors), html = await create(true, errors)
       try {
+
         const model = readPbix(new Uint8Array(fs.readFileSync(file)))
         info.sourcePages = model.report.pages.length
         info.tables = model.model?.tables.length
+        info.rows = model.model?.tables.map(t=>[t.name,t.rows])
+        info.visiblePages = model.report.pages.filter(p=>!p.hidden && p.kind!=='tooltip').length
         if (desktop) {
           await app.setViewportSize(viewport)
           if (await app.locator('.close-button').count()) await app.locator('.close-button').click()
@@ -105,22 +104,24 @@ export async function compareReports(filenames, desktop) {
         const stageHeight=page=>page.locator('.pv-stage').evaluate(el=>el.clientHeight)
         const deltaHeight=await stageHeight(app)-await stageHeight(html)
         await html.setViewportSize({...viewport,height:viewport.height+deltaHeight})
-        const lightPage = await create(true, errors)
-        try {
-          await inspectLight(lightPage,lightFile)
-          await lightPage.getByRole('button',{name:'EN', exact:true}).click()
-          await lightPage.getByRole('button',{name:'RU', exact:true}).click()
-          if (await lightPage.locator('.calendar-mode button').count()) {
-            await lightPage.locator('.calendar-mode button').click()
-            await lightPage.locator('.calendar-mode').filter({hasText:'Календарь из файла'}).waitFor()
-            await lightPage.locator('.pv-stage .pv-value').first().waitFor()
+        if (!process.env.PBIX_LAYOUT_ONLY) {
+          const lightPage = await create(true, errors)
+          try {
+            await inspectLight(lightPage,lightFile)
+            await lightPage.getByRole('button',{name:'EN', exact:true}).click()
+            await lightPage.getByRole('button',{name:'RU', exact:true}).click()
+            if (await lightPage.locator('.calendar-mode button').count()) {
+              await lightPage.locator('.calendar-mode button').click()
+              await lightPage.locator('.calendar-mode').filter({hasText:'Календарь из файла'}).waitFor()
+              await lightPage.locator('.pv-stage .pv-value').first().waitFor()
+            }
+            await shot(lightPage,path.join(dest,name+'-light.png'))
+            const snapshot = await screenFile(lightPage,path.join(dest,name+'-visible.xlsx'))
+            info.light = true
+            info.visibleSheets = snapshot.book.worksheets.length
+          } finally {
+            await lightPage.close()
           }
-          await shot(lightPage,path.join(dest,name+'-light.png'))
-          const snapshot = await screenFile(lightPage,path.join(dest,name+'-visible.xlsx'))
-          info.light = true
-          info.visibleSheets = snapshot.book.worksheets.length
-        } finally {
-          await lightPage.close()
         }
         const tabs = app.locator('.pv-page:not(.pv-more)')
         for (let i = 0; i < await tabs.count(); i++) {
@@ -137,11 +138,42 @@ export async function compareReports(filenames, desktop) {
           })
           const result = {i,title,count:a.boxes.length,match:JSON.stringify(a.boxes) === JSON.stringify(h.boxes),text:a.text === h.text,
             sourceBoxes:source.length,missing:delta.filter(d=>d==null).length,deltaPx:Math.round(Math.max(0,...delta)*100)/100,
-            warnings:a.warnings, invalidNumbers: /\bNaN\b|\$NaN|Infinity/.test(a.text+h.text)}
+            types:source.map(v=>v.type),content:a.text, difference:a.text===h.text?undefined:h.text, warnings:a.warnings, invalidNumbers: a.invalid || h.invalid}
+          if (process.env.PBIX_CHECK_BOOKS) {
+            result.books = []
+            const buttons = html.locator('.pv-canvas .pv-tabletools button')
+            result.fallbacks = await html.locator('.pv-canvas [data-fallback]').evaluateAll(items=>items.map(el=>el.dataset.fallback))
+            assert.equal(await buttons.count(),result.fallbacks.length+source.filter(v=>['table','tableEx','pivotTable'].includes(v.type)).length, title)
+            for (let k=0;k<await buttons.count();k++) {
+              const button = buttons.nth(k)
+              const id = await button.evaluate(b=>b.closest('[data-vid]').dataset.vid)
+              const file = name+'-'+i+'-'+k+'.xlsx'
+              const pending = html.waitForEvent('download',{timeout:45000})
+              await button.evaluate(b=>b.click())
+              await (await pending).saveAs(path.join(dest,file))
+              const data = fs.readFileSync(path.join(dest,file))
+              const wb = new ExcelJS.Workbook()
+              await wb.xlsx.load(data)
+              const sheet = wb.worksheets[0]
+              const formats = new Set()
+              let numeric=0,strings=0,dates=0,longest=0
+              sheet.eachRow(row=>row.eachCell(c=>{
+                assert.ok(!c.formula && !c.hyperlink && !c.value?.error)
+                if (typeof c.value==='number') numeric++
+                if (c.value instanceof Date) dates++
+                if (typeof c.value==='string') { strings++; longest=Math.max(longest,c.value.length) }
+                if (c.numFmt) formats.add(c.numFmt)
+              }))
+              result.books.push({file,id,rows:sheet.rowCount,cols:sheet.columnCount,formats:[...formats],numeric,strings,dates,longest,sha256:createHash('sha256').update(data).digest('hex')})
+              assert.ok(sheet.rowCount && sheet.columnCount)
+            }
+          }
           info.pages.push(result)
           console.log(name,i,title,result.count,result.match,result.text,result.deltaPx,result.warnings.length)
         }
         assert.ok(info.pages.length)
+        assert.equal(info.pages.length,info.visiblePages)
+        if (process.env.PBIX_LAYOUT_ONLY) continue
         if (await app.locator('.calendar-mode button').count()) {
           await app.locator('.calendar-mode button').click()
           await app.locator('.calendar-mode').filter({hasText:'Календарь из файла'}).waitFor()
