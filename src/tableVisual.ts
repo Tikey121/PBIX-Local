@@ -284,7 +284,16 @@ export function tableStyle(v: Visual, report: Report, palette: string[]) {
       table.style.width = grow ? 'max(100%, '+width+'px)' : width+'px';
     }
   }
-  return { apply, cell, props };
+  // The report uses CSS variables for alternating rows. The detached cell
+  // used to write a spreadsheet needs those properties applied explicitly.
+  function spreadsheetCell(td: HTMLTableCellElement, ref:string, role:'header'|'value', index:number) {
+    if (role === 'value') {
+      const suffix = index % 2 ? 'Primary' : 'Secondary';
+      applyText(td,{...values,backColor:values['backColor'+suffix],fontColor:values['fontColor'+suffix]});
+    }
+    cell(td,ref,role);
+  }
+  return { apply, cell, props, spreadsheetCell };
 }
 
 /** Preserve graded icons without depending on a symbol font being installed. */

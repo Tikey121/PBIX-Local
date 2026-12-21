@@ -6,6 +6,7 @@ import { getShellStrings, RU, type Language } from './i18n'
 
 import { allHtmlExports } from './exportModes'
 import { offlineOnly } from './offline'
+import { ReportExcel } from './ReportExcel'
 import { ScreenExcel } from './ScreenExcel'
 import { AuthorSignature } from './AuthorSignature'
 
@@ -36,6 +37,7 @@ type EngineViewProps = {
 }
 
 export function EngineView({ opened, language, workerFactory, onReady, onHasReport, reportOnly = false, stateRef, pictureRef, initialState }: EngineViewProps) {
+  const [excelSession,resetExcel] = useState(0)
   const [reportActive, setReportActive] = useState(false)
   const [footerStart] = useState(() => {
     const slot = document.createElement('div')
@@ -60,6 +62,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
       embeddedImages: opened.embeddedImages,
       enableGo: allHtmlExports && !!onReady,
       onCalendar: setCalendar,
+      onRoleChange: () => resetExcel(i=>i+1),
       reportOnly,
       onReportActive: setReportActive,
       onReady: hasReport => { onReady?.(opened); onHasReport?.(hasReport) },
@@ -99,6 +102,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
     onReady?.(null)
     setReportActive(false)
     setCalendar(undefined)
+    resetExcel(i=>i+1)
     setReload(JSON.stringify(state))
   }
 
@@ -129,6 +133,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
     <>
       <section ref={sectionRef} className="viewer-shell" aria-label={`${t.viewerLabel} ${opened.name}`}>
         <div className="viewer-local-badge">
+          <ReportExcel active={reportActive} key={excelSession} handle={handleRef} t={t} />
           {reportActive && <ScreenExcel viewer={viewerRef} t={t} />}
           {mode && <div className="calendar-mode">
             {mode === 'current' ? t.currentCalendar : mode === 'stored' ? t.storedCalendar : t.unavailableCalendar}

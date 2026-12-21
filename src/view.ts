@@ -33,8 +33,7 @@ import { colorOf, gradientOf, gradientTheme, iconOf, inputsOf, keyOf, valueOf, t
 import { EN, FR, type Strings } from './strings.js';
 import { ensureStyles } from './styles.js';
 import { multipleChoices } from './multiSelect.js';
-import { Workbook } from './workbook.js';
-import { tableXlsx, sheetName, filterText, color, excelFormat, excelValue, type XlsxFilter } from './xlsx.js';
+import { combinedXlsx, matrixPart, tablePart, filterText, color, appearance, effects, type MatrixRow, type ExcelSource, type Effects, type XlsxFilter } from './xlsx.js';
 
 // Kept outside the DOM and the serialized report. Only allow a precomputed
 // category result for a visible numeric measure from the same live page.
@@ -90,8 +89,10 @@ export interface PbixViewOptions {
   onFullscreen?: () => void;
   /** Optional host content in the bottom toolbar, outside the report and its exports. */
   footerStart?: HTMLElement;
+  onRoleChange?: () => void;
 }
 export interface PbixViewHandle {
+  excelSources(): ExcelSource[];
   reportState(): string;
   pictureLinks(): string[];
   setLanguage(language: string, i18n?: Partial<Strings>): void;
@@ -176,6 +177,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
     }).catch(e => { if (!gone) showError(e); });
   }, 30);
   return {
+    excelSources: () => view.excelSources(),
     reportState: () => view.reportState(),
     pictureLinks: () => view.pictureLinks(),
     setLanguage(language, i18n) {
@@ -270,6 +272,15 @@ class View {
   private typed = new Map<string, string>();
   private missedNote = h('p');
   constructor(private readonly root: HTMLElement, private readonly s: Strings, private readonly o: PbixViewOptions, private readonly sourceName: string) {}
+
+  private excel = new WeakMap<Element, ExcelSource>();
+  excelSources() {
+    const root = this.body.querySelector('.pv-focus') ?? this.body;
+    return [...root.querySelectorAll('.pv-xlsx,.pv-matrix-export')].flatMap(button=>{
+      const source = this.excel.get(button);
+      return source && button.getClientRects().length && !button.closest('[hidden]') ? [source] : [];
+    }).sort((a,b)=>a.y-b.y || a.x-b.x);
+  }
 
   private exporting?: ReturnType<typeof beginExport>;
   destroy() { this.exporting?.cancel(); this.alive = false; clearTimeout(this.relayout); this.stop(); this.remote?.destroy(); for (const f of this.frames.splice(0)) f(); for (const u of this.urls.values()) URL.revokeObjectURL(u); }
@@ -551,6 +562,7 @@ class View {
     const user = h('input', { type: 'text', class: 'pv-select', 'aria-label': this.s.asUser, placeholder: this.s.asUser, hidden: true, onchange: () => apply() }) as HTMLInputElement;
     const pick = h('select', { class: 'pv-select', 'aria-label': this.s.viewAs, onchange: () => apply() }, h('option', { value: '' }, this.s.everyone), ...roles.map((r, i) => h('option', { value: String(i) }, r.name))) as HTMLSelectElement;
     const apply = () => {
+      this.o.onRoleChange?.();
       this.roleChoice = pick.value;
       this.roleUser = user.value;
       const i = pick.value === '' ? -1 : Number(pick.value);
@@ -1690,8 +1702,7 @@ class View {
           const data=b.data(v,['Category','Group'],['Values'],ctx,after,{max:2000});
           const chart=barTable(data,this.o.language??'en');
           if (chart) {
-            const button=h('button',{type:'button',class:'pv-btn pv-xlsx',title:this.s.exportExcelTitle,'aria-label':this.s.exportExcelTitle,
-              onclick:()=>void this.exportTableXlsx(grid,page,ctx,after,applied,button)},'Excel');
+            const button=this.tableButton(grid,page,ctx,after,applied);
             const tools=this.tableTools(button,grid,applied);
             tools.prepend(note,switchView);
             chart.append(tools);
@@ -1785,7 +1796,7 @@ class View {
         const max = v.sort.length ? Math.max(2000,Math.min(60001,Math.floor(1e6 / Math.max(1,proj.length + rules.extra.length)))) : 2000;
         const d = b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max, tablePreview:2000, extra:rules.extra });
         const projection = tableProjection(proj,b);
-        const button = h('button', { type: 'button', class: 'pv-btn pv-xlsx', title: this.s.exportExcelTitle, 'aria-label': this.s.exportExcelTitle, onclick: () => void this.exportTableXlsx(v, page, ctx, after, applied, button) }, 'Excel');
+        const button = this.tableButton(v,page,ctx,after,applied);
         box.append(this.tableTools(button,v,applied,choice=>{
           if (choice) this.tableOrder.set(sortKey,choice);
           else this.tableOrder.delete(sortKey);
@@ -1806,7 +1817,7 @@ class View {
         box.append(grid);
         return done(d);
       }
-      case 'pivotTable': return this.matrix(v, box, ctx, after, applied, redraw);
+      case 'pivotTable': return this.matrix(v, box, ctx, after, applied, redraw, page);
       case 'pieChart': case 'donutChart': case 'treemap': case 'funnel': {
         const pr=this.pointRules(v), tree=v.type==='treemap';
         const by=tree ? ['Group','Details'] : v.roles.Category?.length ? ['Category'] : ['Series'];
@@ -3369,10 +3380,24 @@ class View {
     if (!rules.by.size) return undefined;
     const { range, at: lookAt } = this.looker(d.rows, at, refAt, d.ranges);
     const palette = this.colors();
+    const scales = new Map<number,Effects['scale']>();
     return (td: HTMLElement, ref: string, row: Value[], own: number) => {
       const p = rules.by.get(ref);
       if (!p) return;
       const look = lookAt(row);
+      const excel: Effects = {};
+      const fill = (p.backColor?.solid?.color?.expr ?? p.backColor?.expr ?? p.backColor)?.FillRule;
+      if (fill) {
+        // PBIX may evaluate the same measure again as an auxiliary input.
+        // Excel can use the displayed column only if it reproduces that input.
+        if (!scales.has(own)) {
+          const i = fill.Input?.SelectRef ? refAt(fill.Input.SelectRef.ExpressionName) : at[keyOf(fill.Input)];
+          const same = i === own || (i >= 0 && d.rows.every(r => r[i] === r[own]));
+          const stops = same ? gradientOf(p.backColor,look,palette) : undefined;
+          scales.set(own,stops?.map(stop=>({value:stop.value,color:color(stop.color) ?? ''})));
+        }
+        excel.scale = scales.get(own);
+      }
       const shade = (property: Json) => {
         const rule = (property?.solid?.color?.expr ?? property?.expr ?? property)?.FillRule;
         const ramp = rule?.FillRule?.linearGradient2, domain = ramp && look(rule.Input);
@@ -3394,7 +3419,11 @@ class View {
         td.style.backgroundSize = 'calc(100% - 10px) calc(100% - 2 * var(--pv-table-padding))';
         td.style.backgroundPosition = 'center';
         td.style.backgroundRepeat = 'no-repeat';
-        if (lit(bars.hideText?.expr ?? bars.hideText) === true) td.textContent = '';
+        const hide = lit(bars.hideText?.expr ?? bars.hideText) === true;
+        // Standard XLSX data bars have one colour for the whole range.
+        const positive = x >= 0 ? c : colorOf(bars.positiveColor, look, palette) ?? '#63be7b';
+        excel.bar = { color:color(positive) ?? 'FF63BE7B', hide };
+        if (hide) td.textContent = '';
       }
       const link = p.webURL && valueOf(p.webURL.expr ?? p.webURL,look);
       if (typeof link === 'string' && /^https?:\/\//i.test(link) && td.textContent) {
@@ -3406,6 +3435,8 @@ class View {
       }
       const icon = p.icon && valueOf(p.icon.value?.expr ?? p.icon.value, look);
       const ic = iconOf(icon);
+      if (ic) excel.icon = ic;
+      if (ic || excel.bar || excel.scale) effects.set(td,excel);
       if (ic) {
         const mark = h('span', { class: 'pv-icon', 'aria-hidden': 'true' }, ic.ch);
         mark.style.color = ic.color;
@@ -3504,7 +3535,7 @@ class View {
     return h('div', { class:'pv-scroll', tabindex:0 }, table);
   }
 
-  private matrix(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[], applied: VisualFilters, redraw:()=>void) {
+  private matrix(v: Visual, box: HTMLElement, ctx: Ctx, after: Filter[], applied: VisualFilters, redraw:()=>void, page: Page) {
     if (v.roles.Values) v={...v,roles:{...v.roles,Values:v.roles.Values.map(p=>tableField(p,this.binding!,this.o.language))}};
     const style = tableStyle(v,this.file.report!,this.colors()), layout = tableLayout(v);
     const cells = new WeakMap<HTMLElement,{ value: Value; format?: string }>();
@@ -3808,48 +3839,32 @@ class View {
     }
     table.append(head, body);
     style.apply(table,columns);
-    const exportMatrix = async () => {
-      if (this.exporting) return;
-      const task = this.exporting = beginExport(this.root,'Excel',this.s.cancelExport);
-      tools.querySelector('.pv-export-error')?.remove();
-      try {
-        if (invalid || pending) throw new Error(this.s.exportIncomplete);
-        const book = new Workbook();
-        const labels = transposed ? [this.o.language === 'ru' ? 'Показатель' : 'Measure', ...(hasCols ? columnLabels : [this.o.language === 'ru' ? 'Значение' : 'Value'])] :
-          [...(stepped ? [rowFields.map(f => f.label).join(' / ')] : rowLabels), ...columnLabels.flatMap(c => order.map(i =>
-            (hasCols ? c + ' · ' : '') + top.measures[i].label))];
-        const rows = [...body.rows].filter(row => !row.hidden && !row.matches('.pv-tabular-group,.pv-empty-total'));
-        const name = v.title || this.s.exportMatrix;
-        const total = book.styles.id('General','FFE4EFF6','FF176B3A',true);
-        await book.sheet(sheetName(name), labels.map((l,i) => i ? Math.min(48, Math.max(14,l.length+3)) : 34), rows.length+1, 1, (i,write) => {
-          if (!i) return labels.map((title,j) => write(j, title, book.header)).join('');
-          const row = rows[i-1], isTotal = row.classList.contains('pv-total');
-          const indent = stepped ? Number(row.dataset.depth ?? 0) : 0;
-          let out = '';
-          for (let j=0;j<span;j++) {
-            const label = isTotal && j > 0 ? '' : row.cells[j]?.lastChild?.textContent ?? '';
-            out += write(j, '  '.repeat(indent)+label, isTotal ? total : 0);
-          }
-          if (row.classList.contains('pv-parent-open')) return out;
-          const dataCells = row.querySelectorAll('td');
-          for (let j=span; j<span + dataCells.length; j++) {
-            const td = dataCells[j-span], raw = cells.get(td);
-            const value = raw?.value ?? null;
-            const style = book.styles.id(excelFormat(raw?.format,value),isTotal ? 'FFE4EFF6' : color(td.style.backgroundColor),color(td.style.color),isTotal);
-            out += write(j,td.textContent ? excelValue(value) : null,style);
-          }
-          return out;
-        },task);
-        task.signal.throwIfAborted();
-        this.download(name.replace(/[\\/:*?"<>|]/g,'_')+'.xlsx',book.finish());
-      } catch (e) {
-        if (!task.signal.aborted) {
-          separateTools(tools);
-          tools.append(h('span',{class:'pv-export-error pv-warn',role:'alert'},fill(this.s.exportFailed,{why:(e as Error).message})));
+    const name = v.title || (this.o.language === 'ru' ? 'Матрица' : 'Matrix');
+    const button = this.excelButton(v,page,name,true,async () => {
+      if (invalid || pending) throw new Error(this.s.exportIncomplete);
+      const labels = transposed ? [this.o.language === 'ru' ? 'Показатель' : 'Measure', ...(hasCols ? columnLabels : [this.o.language === 'ru' ? 'Значение' : 'Value'])] :
+        [...(stepped ? [rowFields.map(f => f.label).join(' / ')] : rowLabels), ...columnLabels.flatMap(c => order.map(i =>
+          (hasCols ? c + ' · ' : '') + top.measures[i].label))];
+      // Snapshot only expanded rows. Never reread the DOM after navigation.
+      const rows: MatrixRow[] = [];
+      for (const tr of body.rows) {
+        if (tr.hidden || tr.matches('.pv-tabular-group,.pv-empty-total')) continue;
+        const total = tr.classList.contains('pv-total'), depth = Number(tr.dataset.depth ?? 0);
+        const row: MatrixRow = {depth,band:total ? 'total' : tr.classList.contains('pv-parent') ? 'parent' : undefined,cells:[]};
+        for (let j=0;j<span;j++) {
+          const label = total && j > 0 ? '' : tr.cells[j]?.lastChild?.textContent ?? '';
+          row.cells.push({value:'  '.repeat(stepped ? depth : 0)+label,style:tr.cells[j] && (!total || !j) ? appearance(tr.cells[j]) : undefined});
         }
-      } finally { task.close(); this.exporting = undefined; }
-    };
-    const button = h('button',{type:'button',class:'pv-btn pv-matrix-export',title:this.s.exportMatrix,'aria-label':this.s.exportMatrix,onclick:()=>void exportMatrix()},'Excel');
+        if (!tr.classList.contains('pv-parent-open')) for (const td of tr.querySelectorAll('td')) {
+          const raw = cells.get(td), style = appearance(td);
+          row.cells.push({value:td.textContent || style.bar ? raw?.value ?? null : null,format:raw?.format,style});
+        }
+        rows.push(row);
+      }
+      const levels = labels.map((_,i)=>i >= span && level.slots[Math.floor((i-span)/(transposed ? 1 : m))]?.detail ? 1 : 0);
+      const metadata = this.excelMetadata(page,name,applied,!!(top.truncated || top.details?.truncated || level.truncated));
+      return matrixPart(metadata,{...this.s},labels,rows,span,levels);
+    });
     const tools = this.tableTools(button,v,applied);
     box.append(tools);
     const scroll = h('div', { class: 'pv-scroll', tabindex: 0 }, table);
@@ -3925,46 +3940,73 @@ class View {
     else void draw();
   }
 
-  /** Export every row under this visual's current context, not just the 500 rows drawn on screen. */
-  private async exportTableXlsx(v: Visual, page: Page, ctx: Ctx, after: Filter[], applied: VisualFilters, button: HTMLButtonElement) {
+  private excelMetadata(page: Page, visual: string, applied: VisualFilters, truncated: boolean) {
+    const filters = applied.filters.flatMap(({ scope, filter }) =>
+      filter.where.length ? filterParts(filter).map(part => ({ scope, filter: part })) : filter.sub ? [{scope,filter}] : []);
+    const picks = [...applied.picks].map(([key, values]) => {
+      const [table, column] = key.split('\u0001');
+      return `${table}[${column}] IN [${values.map(x => show(x)).join(', ')}]`;
+    });
+    return {source:this.sourceName,page:page.title,visual,filters,picks,truncated};
+  }
+
+  private tableButton(v:Visual,page:Page,ctx:Ctx,after:Filter[],applied:VisualFilters) {
+    return this.excelButton(v,page,v.title || this.s.exportDataSheet,false,signal=>this.captureTable(v,page,ctx,after,applied,signal));
+  }
+
+  private async captureTable(v: Visual, page: Page, ctx: Ctx, after: Filter[], applied: VisualFilters, signal: AbortSignal) {
     const b = this.binding;
-    if (!b || button.disabled || this.exporting) return;
+    if (!b || applied.missed) throw new Error(this.s.exportIncomplete);
+    const visual = v.title || this.s.exportDataSheet;
+    const metadata = this.excelMetadata(page,visual,applied,false);
+    const proj = Object.values(v.roles).flat(), rules = this.cellRules(v);
+    const d = await this.away(() => b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 1_000_000, tableOrder:true, extra: rules.extra }));
+    signal.throwIfAborted();
+    if (d.missed || (after.length && d.truncated)) throw new Error(this.s.exportIncomplete);
+    const error = d.measures.find(m => m.error)?.error;
+    if (error) throw new Error(fill(this.s.formulaFailed, { why: error }));
+    const projection = tableProjection(proj,b);
+    const style = tableStyle(v,this.file.report!,this.colors());
+    return tablePart({
+      base:style.spreadsheetCell,
+      data: d, order: proj.map(x => x.label), positions:projection.positions,
+      refOf: (_,index)=>projection.refs[index] ?? '',
+      formatOf: (measure, row) => {
+        const field = proj[projection.positions[d.groups.length + measure]];
+        return tableFormat(this.fmtOf(d,measure,row) ?? fallbackTableFormat(field,b),style.props(field?.ref ?? ''));
+      },
+      paint: this.painter(rules, d, d.extra, ref => projection.refs.indexOf(ref)),
+      metadata: {...metadata,truncated:d.truncated},
+      strings: {...this.s},
+    });
+  }
+
+  private excelButton(v:Visual, page:Page, title:string, matrix:boolean, capture:ExcelSource['capture']) {
+    const hint = matrix ? this.s.exportMatrix : this.s.exportExcelTitle;
+    const button = h('button',{type:'button',class:'pv-btn '+(matrix?'pv-matrix-export':'pv-xlsx'),title:hint,'aria-label':hint},'Excel');
+    const fields = Object.values(v.roles).flat().map(p=>p.label).join(' · ');
+    const source: ExcelSource = {page:page.title,title,fields,x:v.x,y:v.y,capture: async signal=>{
+      signal.throwIfAborted();
+      if (!this.alive || !button.isConnected || this.roleWarn.textContent) throw new Error(this.s.exportIncomplete);
+      return capture(signal);
+    }};
+    this.excel.set(button,source);
+    button.onclick = ()=>void this.exportExcel(source,button,matrix);
+    return button;
+  }
+
+  private async exportExcel(source:ExcelSource, button:HTMLButtonElement, matrix:boolean) {
+    if (this.exporting || button.disabled) return;
     const task = this.exporting = beginExport(this.root, 'Excel', this.s.cancelExport);
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     button.textContent = this.s.exportPreparing;
     button.parentElement?.querySelector('.pv-export-error')?.remove();
     try {
-      if (applied.missed) throw new Error(this.s.exportIncomplete);
-      // Use the same snapshot as the visible table, even if the user changes a slicer mid-export.
-      const filters = applied.filters.flatMap(({ scope, filter }) =>
-        filter.where.length ? filterParts(filter).map(part => ({ scope, filter: part })) : []);
-      const picks = [...applied.picks].map(([key, values]) => {
-        const [table, column] = key.split('\u0001');
-        return `${table}[${column}] IN [${values.map(x => show(x)).join(', ')}]`;
-      });
-      const proj = Object.values(v.roles).flat(), rules = this.cellRules(v);
-      const d = await this.away(() => b.data({ ...v, roles: { Values: proj } }, ['Values'], ['Values'], ctx, after, { max: 1_000_000, tableOrder:true, extra: rules.extra }));
-      task.signal.throwIfAborted();
-      if (d.missed || (after.length && d.truncated)) throw new Error(this.s.exportIncomplete);
-      const error = d.measures.find(m => m.error)?.error;
-      if (error) throw new Error(fill(this.s.formulaFailed, { why: error }));
-      const projection = tableProjection(proj,b);
-      const style = tableStyle(v,this.file.report!,this.colors());
-      const visual = v.title || this.s.exportDataSheet;
-      const blob = await tableXlsx({
-        signal: task.signal, progress: task.progress,
-        data: d, order: proj.map(x => x.label), positions:projection.positions,
-        refOf: (_,index)=>projection.refs[index] ?? '',
-        formatOf: (measure, row) => {
-          const field = proj[projection.positions[d.groups.length + measure]];
-          return tableFormat(this.fmtOf(d,measure,row) ?? fallbackTableFormat(field,b),style.props(field?.ref ?? ''));
-        },
-        paint: this.painter(rules, d, d.extra, ref => projection.refs.indexOf(ref)),
-        metadata: { source: this.sourceName, page: page.title, visual, filters, picks, truncated: d.truncated },
-        strings: this.s,
-      });
-      if (this.alive && !task.signal.aborted) this.download(`${page.title} - ${visual}`.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx', blob);
+      const part = await source.capture(task.signal);
+      const blob = await combinedXlsx([part],task,!matrix);
+      const name = matrix ? source.title : source.page+' - '+source.title;
+      if (this.alive && !task.signal.aborted) this.download(name.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx', blob);
     } catch (e) {
       if (task.signal.aborted) return;
       const message = fill(this.s.exportFailed, { why: (e as Error).message });

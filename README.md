@@ -87,6 +87,8 @@ See the [export guide with screenshots](docs/export-modes.md) for HTML Light and
 
 Use **Excel · visible data only** above the report to preview fully visible cells and printed labels on the current page. Scroll to the relevant rows or focus a visual first. Each checked block goes to a separate sheet. Hidden rows, tooltip values, source metadata, original formulas and the full dataset are excluded. Review the preview before sharing. The existing Excel button on a table exports all filtered rows and includes the Filters sheet.
 
+Use **Excel workbook** to combine tables and matrices from several pages. Select visuals, choose **Add**, then close the dialog to change pages or filters. **Save XLSX** includes saved snapshots and current selections, with one data sheet per visual and a shared Filters sheet. Review source details, filters, full-precision values and off-screen rows before sharing.
+
 On a standard report table, click **Excel**. The XLSX file contains rows with the current slicers and cross-filters applied, supported number and date formats, supported conditional formatting colours, column widths, frozen headers, and an autofilter. The **Filters** worksheet contains report details and active conditions.
 
 Excel export preserves dynamic cell formats and handles reserved or duplicate worksheet names. The viewer applies AND conditions across columns and lists each field separately. If it detects an unapplied table filter, such as a multi-column OR, it stops the export and explains why.
@@ -195,6 +197,8 @@ Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
 #### Excel
 
 Для передачи части данных нажмите **«Excel · только видимые данные»** над отчётом. Прокрутите таблицу до нужных строк или разверните визуал, проверьте предпросмотр и отметьте нужные блоки. Выгружаются только целиком видимые значения и подписи текущего экрана. Каждый выбранный блок становится отдельным листом. Скрытые строки, исходные формулы, значения из подсказок и служебные листы не добавляются. Кнопка Excel на таблице по-прежнему выгружает все отфильтрованные строки с листом условий.
+
+Чтобы собрать одну книгу с разных страниц, откройте **Книга Excel**, отметьте таблицы или матрицы и нажмите **Добавить**. Закройте окно, смените страницу или фильтры и повторите выбор. **Сохранить XLSX** выгружает добавленные листы вместе с текущими отметками и общим листом условий. Перед отправкой проверьте сведения об источнике, фильтры, точные значения и строки за пределами экрана.
 
 На обычной таблице отчёта нажмите **Excel**. В XLSX сохраняются строки с учётом текущих срезов и перекрёстных фильтров, поддерживаемые форматы чисел и дат, цвета условного форматирования, ширина столбцов, закреплённые заголовки и автофильтр. Лист **«Фильтры»** содержит сведения об отчёте и активных условиях.
 

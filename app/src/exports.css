@@ -6,14 +6,14 @@
 .export-light:not(:disabled):hover {
   background: oklch(0.36 0.05 172);
 }
-.screen-excel, .screen-close {
+.screen-excel, .report-excel, .screen-close {
   display:inline-flex;
   align-items:center;
   justify-content:center;
   border:0;
   background:none;
 }
-.screen-excel {
+.screen-excel, .report-excel {
   margin-right:auto;
   flex-shrink:0;
   gap:6px;
@@ -23,7 +23,16 @@
   padding:4px 8px;
   border-radius:5px;
 }
-.screen-excel:hover, .screen-close:hover { background:#e1efe7; }
+.report-excel {margin-right:0}
+.report-book .screen-list {grid-template-columns:minmax(0,1fr)}
+.report-book .screen-card {overflow-wrap:anywhere}
+.report-book .screen-card label + label,.book-row {border-top:1px solid var(--line)}
+.report-book .screen-card h3 {margin:12px 14px;font-size:14px}
+.book-row {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px}
+.book-add {justify-self:start}
+.report-book .screen-footer {flex-wrap:wrap}
+.report-book progress {max-width:100%}
+.report-excel:hover, .screen-excel:hover, .screen-close:hover { background:#e1efe7; }
 .screen-preview {
   position:fixed;
   margin:auto;
@@ -78,7 +87,7 @@
   .app-shell.is-open .topbar-actions button{min-width:34px;min-height:36px;padding:5px 7px}
   .app-shell.is-open .viewer-local-badge:has(.screen-excel){display:flex;font-size:0;height:auto;min-height:32px;gap:4px;padding:3px 6px;flex-wrap:wrap;}
   .app-shell.is-open .viewer-local-badge:has(.screen-excel) > span{display:none}
-  .screen-excel{font-size:12px}
+  .screen-excel,.report-excel{font-size:12px}
   .screen-heading,.screen-list,.screen-footer{padding:12px}
   .screen-heading h2{font-size:18px}
   .screen-footer{flex-wrap:wrap;gap:8px}
