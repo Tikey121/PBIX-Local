@@ -2,9 +2,9 @@
 
 [English](#english) | [Русский](#russian)
 
-**Исходники 2.0.1** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
+**Исходники 3.0.0** · [Сборка и тестирование](app/README.md) · [Движок](src) · [Оболочка](app/src).
 
-**2.0.1 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
+**3.0.0 source tree** · [Build and tests](app/README.md) · [Engine](src) · [Desktop app](app/src).
 
 From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix app ci`, then `npm run build:app` or `npm run dist:win` on Windows. Run `npm test` for the engine tests.
 
@@ -15,14 +15,14 @@ From the repository root with Node.js 24 and npm, run `npm ci`, `npm --prefix ap
 
 The idea behind PBIX Local came from strict corporate restrictions on downloading and installing software. A viewer was needed that requires no installation and can save an interactive report as a **local standalone HTML file** — a single file that works without a server or additional components.
 
-![Version 2.0.1-offline](https://img.shields.io/badge/version-2.0.1--offline-d9df45)
+![Version 3.0.0-offline](https://img.shields.io/badge/version-3.0.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![MIT license](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- en-release -->
-**2.0.1** adds project-signed Windows executables, signed SHA-256 checksums and a new icon for shortcuts and the taskbar. The handwritten [Tikey121](https://github.com/Tikey121) signature opens the author's GitHub profile in the viewer and newly exported HTML Light files. In offline-only mode, it shows the address for copying.
+**3.0.0** opens reports in separate tabs with independent filters and Excel workbooks. Collect tables from multiple pages, search and print offline HTML Light reports, or share only selected rows and columns in a static HTML snapshot. **Interactive HTML Light contains the complete source file.**
 
-[Comparison with Power BI Desktop on 70 pages](docs/validation-2.0.0.md) · [Export guide](docs/export-modes.md).
+[Earlier comparison with Power BI Desktop (2.0.0, 70 pages)](docs/validation-2.0.0.md) · [Export guide](docs/export-modes.md).
 <!-- end -->
 
 ### Features
@@ -31,12 +31,12 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 - Filters, slicers, and cross-filtering between connected visuals.
 - Report pages, drill-down, bookmarks, and tooltips.
 - Data, measures, and DAX formula viewing.
-- Export standard tables (`table` and `tableEx`) to XLSX with active filters applied — up to 1,000,000 rows per export.
+- Export standard tables (`table` and `tableEx`) to XLSX with active filters applied. Large results may exceed query or memory limits.
 - Save an interactive report as a single standalone HTML file.
 - Switch between English and Russian without losing the current page, filters, zoom or active tab.
 - Open a PBIP project folder or ZIP. The viewer follows the project’s report and model references.
 
-### Screenshots
+### Screenshots (2.0.1)
 
 #### Main window
 
@@ -54,9 +54,9 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 
 ### Quick start
 
-1. Open the [2.0.1-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v2.0.1-offline).
-2. Download `PBIX-Local-2.0.1-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-2.0.1-portable.exe`.
-3. Run `PBIX-Local-2.0.1-portable.exe`.
+1. Open the [3.0.0-offline release](https://github.com/Tikey121/PBIX-Local/releases/tag/v3.0.0-offline).
+2. Download `PBIX-Local-3.0.0-Offline.zip` and extract it. If you do not need the full package, download only `PBIX-Local-3.0.0-portable.exe`.
+3. Run `PBIX-Local-3.0.0-portable.exe`.
 4. Click **Open file** or drag a PBIX file into the application window.
 
 For PBIP, choose **Open PBIP folder** or drop a single project folder onto the welcome screen. A `.pbip` file only points to the project resources. Include the `.Report` and local `.SemanticModel` directories, or open a ZIP with the same structure. Try the [Harbor Bakery example](examples/Harbor%20Bakery).
@@ -68,14 +68,14 @@ No installation is required. **The official EXE uses a self-signed Authenticode 
 In PowerShell, run the following command in the folder containing the downloaded files:
 
 ```powershell
-Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-3.0.0-portable.exe -Algorithm SHA256
 ```
 
 Compare the result with [SHA256SUMS.txt](SHA256SUMS.txt). For a signed check, place both release assets `SHA256SUMS.txt` and `SHA256SUMS.txt.p7s` next to the downloaded EXE or ZIP. The checksum inside the ZIP covers only the EXE. Obtain [verify-release.ps1](scripts/verify-release.ps1) independently from this repository, check its pinned certificate fingerprint against a trusted copy and run the applicable command in that folder.
 
 ```powershell
-./verify-release.ps1 -Path ./PBIX-Local-2.0.1-portable.exe
-./verify-release.ps1 -Path ./PBIX-Local-2.0.1-Offline.zip
+./verify-release.ps1 -Path ./PBIX-Local-3.0.0-portable.exe
+./verify-release.ps1 -Path ./PBIX-Local-3.0.0-Offline.zip
 ```
 
 Look for `ProjectSignature` with value `Verified`. The verifier checks the detached CMS signature and the file hash offline. It does not launch the EXE or change Windows trust settings.
@@ -106,6 +106,7 @@ Choose **All** or **Clear** to remove a saved slicer selection. **Clear choices*
 
 ### Privacy and limitations
 
+- Windows recent files and favorites store paths locally. Disable or clear history in Settings. Remove favorites separately.
 - PBIX files are processed on the local device without being uploaded to the cloud.
 - External report images, report links and reference data require your permission. The author link opens GitHub only when you select it.
 - DirectQuery, live connection, and files encrypted with a sensitivity label cannot be opened locally.
@@ -116,8 +117,8 @@ Choose **All** or **Clear** to remove a saved slicer selection. **Clear choices*
 
 | File | Purpose | Size |
 | --- | --- | ---: |
-| `PBIX-Local-2.0.1-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.7 MB |
-| `PBIX-Local-2.0.1-portable.exe` | Portable application only | 105.0 MB |
+| `PBIX-Local-3.0.0-Offline.zip` | EXE, quick instructions, licences, and checksum | 105.7 MB |
+| `PBIX-Local-3.0.0-portable.exe` | Portable application only | 105.0 MB |
 
 The release also provides `SHA256SUMS.txt` and its detached signature `SHA256SUMS.txt.p7s`. The ZIP contains no source code, PBIX files or test data.
 
@@ -134,14 +135,14 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 Идея PBIX Local возникла в условиях жёстких корпоративных ограничений на скачивание и установку программного обеспечения. Понадобился просмотрщик, который не требует установки и позволяет сохранить интерактивный отчёт в **локальный автономный HTML** — одним файлом, без сервера и дополнительных компонентов.
 
-![Версия 2.0.1-offline](https://img.shields.io/badge/version-2.0.1--offline-d9df45)
+![Версия 3.0.0-offline](https://img.shields.io/badge/version-3.0.0--offline-d9df45)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-102c2c)
 ![Лицензия MIT](https://img.shields.io/badge/license-MIT-52796f)
 
 <!-- ru-release -->
-**В версии 2.0.1** исполняемые файлы и список контрольных сумм подписаны ключом проекта. У ярлыка и окна приложения на панели задач появилась новая иконка. Рукописная подпись [Tikey121](https://github.com/Tikey121) открывает профиль автора в программе и новых файлах HTML Light. В режиме без внешних подключений она показывает адрес для копирования.
+**В версии 3.0.0** у каждой вкладки отчёта свои фильтры и книга Excel. Собирайте таблицы с нескольких страниц, ищите и печатайте данные в автономном HTML Light. Для передачи отдельных строк и столбцов сохраните статический снимок без исходника. **Интерактивный HTML Light включает весь исходный файл.**
 
-[Сравнение 70 страниц с Power BI Desktop](docs/validation-2.0.0.md) · [Инструкция по экспорту](docs/export-modes.md).
+[Архивная сверка с Power BI Desktop (2.0.0, 70 страниц)](docs/validation-2.0.0.md) · [Инструкция по экспорту](docs/export-modes.md).
 <!-- end -->
 
 ### Возможности
@@ -150,12 +151,12 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 - Фильтры, срезы и перекрёстная фильтрация связанных визуалов.
 - Страницы отчёта, детализация, закладки и всплывающие подсказки.
 - Просмотр данных, мер и формул DAX.
-- Экспорт обычных таблиц (`table` и `tableEx`) в XLSX с учётом активных фильтров — до 1 000 000 строк за выгрузку.
+- Экспорт обычных таблиц (`table` и `tableEx`) в XLSX с учётом активных фильтров. Размер выгрузки зависит от ограничений запроса и доступной памяти.
 - Сохранение интерактивного отчёта одним автономным HTML-файлом.
 - Переключение RU/EN с сохранением текущей страницы, фильтров, масштаба и активной вкладки.
 - Открытие папки проекта PBIP или ZIP с учётом ссылок на отчёт и модель.
 
-### Скриншоты
+### Скриншоты (2.0.1)
 
 #### Главный экран
 
@@ -173,9 +174,9 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 ### Быстрый запуск
 
-1. Откройте [релиз 2.0.1-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v2.0.1-offline).
-2. Скачайте `PBIX-Local-2.0.1-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-2.0.1-portable.exe`.
-3. Запустите `PBIX-Local-2.0.1-portable.exe`.
+1. Откройте [релиз 3.0.0-offline](https://github.com/Tikey121/PBIX-Local/releases/tag/v3.0.0-offline).
+2. Скачайте `PBIX-Local-3.0.0-Offline.zip` и распакуйте его. Если архив не нужен, скачайте только `PBIX-Local-3.0.0-portable.exe`.
+3. Запустите `PBIX-Local-3.0.0-portable.exe`.
 4. Нажмите **«Открыть файл»** или перетащите PBIX в окно программы.
 
 Для PBIP нажмите **«Открыть папку PBIP»** или перетащите папку одного проекта на стартовый экран. Файл `.pbip` содержит только ссылки. Выберите папку с каталогами `.Report` и локальной модели `.SemanticModel` либо откройте ZIP с той же структурой. Для проверки подойдёт [пример Harbor Bakery](examples/Harbor%20Bakery).
@@ -187,7 +188,7 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 В PowerShell выполните в папке с загруженными файлами:
 
 ```powershell
-Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
+Get-FileHash .\PBIX-Local-3.0.0-portable.exe -Algorithm SHA256
 ```
 
 Сравните результат с файлом [SHA256SUMS.txt](SHA256SUMS.txt). Для проверки подписи проекта скачайте оба вложения `SHA256SUMS.txt` и `SHA256SUMS.txt.p7s` со страницы выпуска. [Инструкция для EXE и ZIP](docs/windows-release.md).
@@ -218,6 +219,7 @@ Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
 
 ### Приватность и ограничения
 
+- В Windows история и избранное сохраняют пути к файлам локально. Историю можно отключить или очистить в настройках. Избранное удаляется отдельно.
 - PBIX обрабатывается на локальном устройстве, без загрузки в облако.
 - Для внешних изображений, ссылок внутри отчёта и справочных данных требуется отдельное разрешение. Профиль автора открывается только по нажатию.
 - DirectQuery, live connection и файлы, зашифрованные sensitivity label, локально не открываются.
@@ -228,8 +230,8 @@ Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
 
 | Файл | Назначение | Размер |
 | --- | --- | ---: |
-| `PBIX-Local-2.0.1-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,7 МБ |
-| `PBIX-Local-2.0.1-portable.exe` | Только переносимое приложение | 105,0 МБ |
+| `PBIX-Local-3.0.0-Offline.zip` | EXE, краткая инструкция, лицензии и контрольная сумма | 105,7 МБ |
+| `PBIX-Local-3.0.0-portable.exe` | Только переносимое приложение | 105,0 МБ |
 
 Также доступны список контрольных сумм `SHA256SUMS.txt` и его подпись `SHA256SUMS.txt.p7s`. Исходный код, PBIX-файлы и тестовые данные в ZIP не входят.
 
