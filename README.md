@@ -22,6 +22,8 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 <!-- en-release -->
 **3.0.0** opens reports in separate tabs with independent filters and Excel workbooks. Collect tables from multiple pages, search and print offline HTML Light reports, or share only selected rows and columns in a static HTML snapshot. **Interactive HTML Light contains the complete source file.**
 
+We compared 175 pages from 33 reports against saved Power BI Desktop references and checked 83 pairs of XLSX exports. In 2,571 measure checks, 2,531 values agreed within tolerance or represented equivalent dates. Both engines reported errors in 31 cases. The nine numerical differences involved subtraction of similar values and random numbers. Fonts, maps, forecasts and custom visuals can differ.
+
 [Earlier comparison with Power BI Desktop (2.0.0, 70 pages)](docs/validation-2.0.0.md) · [Export guide](docs/export-modes.md).
 <!-- end -->
 
@@ -141,6 +143,8 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 <!-- ru-release -->
 **В версии 3.0.0** у каждой вкладки отчёта свои фильтры и книга Excel. Собирайте таблицы с нескольких страниц, ищите и печатайте данные в автономном HTML Light. Для передачи отдельных строк и столбцов сохраните статический снимок без исходника. **Интерактивный HTML Light включает весь исходный файл.**
+
+Сверили 175 страниц из 33 отчётов с сохранёнными эталонами Power BI Desktop и проверили 83 пары выгрузок XLSX. Из 2 571 проверки мер совпало 2 531 значение с учётом погрешности и эквивалентных дат. В 31 случае оба движка вернули ошибку. Девять числовых расхождений связаны с вычитанием близких чисел и случайными значениями. Возможны отличия в шрифтах, картах, прогнозах и сторонних визуалах.
 
 [Архивная сверка с Power BI Desktop (2.0.0, 70 страниц)](docs/validation-2.0.0.md) · [Инструкция по экспорту](docs/export-modes.md).
 <!-- end -->
