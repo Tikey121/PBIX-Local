@@ -109,6 +109,9 @@ export async function checkOpening(page, allExports = false) {
   await open(fake('bad-model.zip', zipSync({ ...partial, [model]: Buffer.from('{') })))
   await page.locator('.pv-note').filter({ hasText: 'model could not be read' }).waitFor()
   await disabled()
+  await page.locator('.compatibility').click()
+  assert.match(await page.locator('dialog[open]').innerText(),/Cannot read the model/)
+  await page.keyboard.press('Escape')
   await lang(page, 'RU')
   const zip = zipSync(Object.fromEntries(entries.map(([k, v]) => ['Bakery/' + k, v])))
   await open(fake('project.zip', zip))
@@ -117,6 +120,15 @@ export async function checkOpening(page, allExports = false) {
   assert.ok(await page.locator('.export-light').isEnabled())
   if (allExports) assert.ok(await page.locator('.export-button').isEnabled())
   else assert.equal(await page.locator('.export-button,.export-go').count(), 0)
+  // The partially readable model and layout remain available in separate tabs.
+  assert.equal(await page.locator('.workspace-tabs button').count(),4)
+  await page.locator('.workspace-tabs button').nth(2).click()
+  await disabled()
+  await page.locator('.close-button').click()
+  await page.locator('.workspace-tabs button').nth(1).click()
+  await disabled()
+  await page.locator('.close-button').click()
+  await page.locator('.pv-value').filter({hasText:'$2 млн'}).waitFor()
   console.log('PBIP pointer, folder, ZIP, invalid files and recovery OK')
 }
 

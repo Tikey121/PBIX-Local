@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { spawn, execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -55,6 +56,11 @@ try {
   })
 
   await page.getByRole('button', { name: 'Открыть файл', exact: true }).waitFor({ timeout: 60_000 })
+  // The portable build must include its sandboxed preload. Never invoke Windows settings in QA.
+  assert.equal(await page.evaluate(() => typeof window.pbixDesktop?.reopen), 'function')
+  await page.locator('.settings-button').click()
+  await page.locator('dialog[open]').getByText('Приложения по умолчанию в Windows').waitFor()
+  await page.keyboard.press('Escape')
   if (process.env.PBIX_OFFLINE_ONLY === '1') {
     await page.locator('header.topbar').getByText('Внешние подключения отключены', {exact:true}).waitFor()
     if (!page.url().includes('offline=1')) throw new Error('Offline mode is inactive')

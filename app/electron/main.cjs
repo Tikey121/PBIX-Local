@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell } = require('electron')
+const { app, BrowserWindow, shell, ipcMain } = require('electron')
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -65,6 +65,70 @@ function startLocalServer() {
   })
 }
 
+function connectProfile(window) {
+  const location = path.join(app.getPath('userData'), 'workspace.json')
+  // The renderer can request a previously opened file only by its local ID.
+  // File paths come from Electron's File objects or the launch argument.
+  const paths = new Map()
+  const trusted = event => event.sender === window.webContents &&
+    event.senderFrame === window.webContents.mainFrame &&
+    new URL(event.senderFrame.url).origin === localOrigin
+  const identify = file => {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.(pbix|pbit|zip)$/i.test(file) ||
+        (process.platform === 'win32' && !/^[a-z]:\\[^:]+$/i.test(file))) return ''
+    const id = require('node:crypto').createHash('sha256').update(file).digest('hex')
+    paths.set(id, file)
+    return id
+  }
+  let profile
+  try {
+    const saved = JSON.parse(fs.readFileSync(location, 'utf8'))
+    for (const file of saved.files) identify(file)
+    profile = saved.profile
+  } catch { /* New profile or settings unavailable. */ }
+  const startup = process.argv.slice(app.isPackaged ? 1 : 2)
+    .find(arg => !arg.startsWith('-') && /\.(pbix|pbit)$/i.test(arg))
+  const launch = startup ? identify(startup) : ''
+  ipcMain.on('profile', event => {
+    event.returnValue = trusted(event) ? { profile, launch } : null
+  })
+  ipcMain.on('identify', (event, file) => {
+    event.returnValue = trusted(event) ? identify(file) : ''
+  })
+  ipcMain.on('save-profile', (event, data) => {
+    if (!trusted(event)) return void (event.returnValue = false)
+    try {
+      const files = data.items.map(item => paths.get(item.id)).filter(Boolean)
+      const content = JSON.stringify({ profile:data, files })
+      const temp = location + '.' + process.pid + '.tmp'
+      try {
+        fs.writeFileSync(temp, content)
+        fs.renameSync(temp, location)
+      } finally {
+        fs.rmSync(temp, { force:true })
+      }
+      profile = data
+      event.returnValue = true
+    } catch { event.returnValue = false }
+  })
+  ipcMain.handle('reopen', async (event, id) => {
+    const file = paths.get(id)
+    if (!trusted(event) || !file || (id !== launch && !profile?.items.some(item => item.id === id))) return null
+    try {
+      if (!(await fs.promises.stat(file)).isFile()) return null
+      return { name:path.basename(file), bytes:await fs.promises.readFile(file) }
+    } catch { return null }
+  })
+  ipcMain.handle('default-apps', async event => {
+    if (!trusted(event) || process.platform !== 'win32') return false
+    try { await shell.openExternal('ms-settings:defaultapps'); return true } catch { return false }
+  })
+  window.once('closed', () => {
+    for (const key of ['profile','identify','save-profile']) ipcMain.removeAllListeners(key)
+    for (const key of ['reopen','default-apps']) ipcMain.removeHandler(key)
+  })
+}
+
 async function createWindow() {
   await startLocalServer()
   const window = new BrowserWindow({
@@ -80,6 +144,7 @@ async function createWindow() {
     webPreferences: {
       offscreen: process.env.PBIX_TEST_HIDDEN === '1',
       backgroundThrottling: process.env.PBIX_TEST_HIDDEN !== '1',
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -115,6 +180,7 @@ async function createWindow() {
     event.preventDefault()
     if (!offlineOnly && /^https?:\/\//i.test(url)) void shell.openExternal(url)
   })
+  connectProfile(window)
   await window.loadURL(localOrigin + (offlineOnly ? '/?offline=1' : '/'))
 }
 

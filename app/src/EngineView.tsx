@@ -28,6 +28,7 @@ type EngineViewProps = {
   opened: OpenedFile
   language: Language
   workerFactory: () => Worker
+  onLoaded?: (file: PbixFile | null) => void
   onReady?: (file: OpenedFile | null) => void
   onHasReport?: (has: boolean) => void
   reportOnly?: boolean
@@ -36,7 +37,7 @@ type EngineViewProps = {
   initialState?: string
 }
 
-export function EngineView({ opened, language, workerFactory, onReady, onHasReport, reportOnly = false, stateRef, pictureRef, initialState }: EngineViewProps) {
+export function EngineView({ opened, language, workerFactory, onLoaded, onReady, onHasReport, reportOnly = false, stateRef, pictureRef, initialState }: EngineViewProps) {
   const [excelSession,resetExcel] = useState(0)
   const [reportActive, setReportActive] = useState(false)
   const [footerStart] = useState(() => {
@@ -61,6 +62,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
       footerStart,
       embeddedImages: opened.embeddedImages,
       enableGo: allHtmlExports && !!onReady,
+      onLoaded,
       onCalendar: setCalendar,
       onRoleChange: () => resetExcel(i=>i+1),
       reportOnly,
@@ -89,11 +91,11 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
       handleRef.current = null
       container.replaceChildren()
     }
-  }, [opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, pictureRef, currentState, footerStart])
+  }, [opened, workerFactory, onLoaded, onReady, onHasReport, reportOnly, stateRef, pictureRef, currentState, footerStart])
 
   useEffect(() => {
     handleRef.current?.setLanguage(language, language === 'ru' ? RU : undefined)
-  }, [language, opened, workerFactory, onReady, onHasReport, reportOnly, stateRef, pictureRef, currentState])
+  }, [language, opened, workerFactory, onLoaded, onReady, onHasReport, reportOnly, stateRef, pictureRef, currentState])
 
   const switchCalendar = () => {
     if (!handleRef.current) return
@@ -107,7 +109,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
   }
 
   useEffect(() => {
-    const syncFullscreen = () => handleRef.current?.setReadingMode(Boolean(document.fullscreenElement))
+    const syncFullscreen = () => handleRef.current?.setReadingMode(document.fullscreenElement === sectionRef.current)
     document.addEventListener('fullscreenchange', syncFullscreen)
     return () => document.removeEventListener('fullscreenchange', syncFullscreen)
   }, [])
@@ -121,7 +123,7 @@ export function EngineView({ opened, language, workerFactory, onReady, onHasRepo
   useEffect(() => {
     if (!onlinePrompt) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') resolvePrompt(false)
+      if (sectionRef.current?.isConnected && event.key === 'Escape') resolvePrompt(false)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)

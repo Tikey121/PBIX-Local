@@ -27,6 +27,7 @@ The idea behind PBIX Local came from strict corporate restrictions on downloadin
 
 ### Features
 
+- [Report tabs, favorites, history, themes, compatibility and Windows settings](docs/workspace.md#reports-and-settings).
 - Filters, slicers, and cross-filtering between connected visuals.
 - Report pages, drill-down, bookmarks, and tooltips.
 - Data, measures, and DAX formula viewing.
@@ -145,6 +146,7 @@ PBIX Local modifications are distributed under the [MIT licence](LICENSE), Copyr
 
 ### Возможности
 
+- [Вкладки отчётов, избранное, история, темы, совместимость и настройки Windows](docs/workspace.md).
 - Фильтры, срезы и перекрёстная фильтрация связанных визуалов.
 - Страницы отчёта, детализация, закладки и всплывающие подсказки.
 - Просмотр данных, мер и формул DAX.

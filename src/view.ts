@@ -72,6 +72,7 @@ export interface PbixViewOptions {
   initialState?: string;
   /** In-memory images from a user-approved Light export; no host permissions. */
   embeddedImages?: ReadonlyMap<string,string>;
+  onLoaded?: (file: PbixFile | null) => void;
   onCalendar?: (mode: PbixFile['calendar']) => void;
   /** Called only after the viewer has opened a usable file. */
   onReady?: (hasReport: boolean) => void;
@@ -154,6 +155,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
   let gone = false, ready = false;
   let error: keyof Strings | undefined;
   const showError = (e: unknown) => {
+    options.onLoaded?.(null);
     error = e instanceof Protected ? 'protectedFile'
       : e instanceof Error && e.message === 'This file is too large to open here.' ? 'tooLarge'
       : /\.(pbip|zip)$/i.test(input.filename ?? '') ? 'invalidProject' : 'invalidReport';
@@ -173,6 +175,7 @@ export function createPbixView(container: HTMLElement, input: { bytes: Uint8Arra
       view.open(file, worker);
       options.onCalendar?.(file.calendar);
       ready = true;
+      options.onLoaded?.(file);
       if (!file.modelError && !file.reportError) options.onReady?.(!!file.report?.pages.length);
     }).catch(e => { if (!gone) showError(e); });
   }, 30);
@@ -487,7 +490,16 @@ class View {
     this.body.append(list, ...(note ? [h('p', { class: 'pv-note' }, note)] : []), ...tieNotes, ...this.roleBar(() => pick(this.page)), stage);
     pick(this.page);
     let width = stage.clientWidth, height = stage.clientHeight;
-    this.observer = new ResizeObserver(() => { fit(); if (Math.abs(stage.clientWidth - width) > 4 || Math.abs(stage.clientHeight - height) > 4) { width = stage.clientWidth; height = stage.clientHeight; this.drawPage(pages[this.page], stage); } });
+    this.observer = new ResizeObserver(() => {
+      // An inactive host may be parked outside the document until its tab returns.
+      if (!stage.isConnected) { width = -1; this.clearTip(); return; }
+      fit();
+      if (Math.abs(stage.clientWidth - width) > 4 || Math.abs(stage.clientHeight - height) > 4) {
+        width = stage.clientWidth;
+        height = stage.clientHeight;
+        this.drawPage(pages[this.page], stage);
+      }
+    });
     this.observer.observe(stage);
     this.observer.observe(list);
   }
@@ -514,7 +526,7 @@ class View {
       this.offload(inner, () => this.drawVisual(v, p, inner, Math.max(20, inner.clientWidth - 12), Math.max(20, inner.clientHeight - 10), draw));
     };
     const seen = new ResizeObserver(() => { if (Math.abs(inner.clientWidth - width) > 4) draw(); });
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    const key = (e: KeyboardEvent) => { if (layer.isConnected && e.key === 'Escape') { e.preventDefault(); close(); } };
     const close = () => {
       seen.disconnect(); layer.remove(); document.removeEventListener('keydown', key); this.unfocus = undefined;
       this.focused = undefined;
@@ -929,6 +941,7 @@ class View {
         continue;
       }
       box.dataset.vid = v.id;
+      box.dataset.visualType = v.type;
       canvas.append(box);
       if (placeholder) { box.classList.add('pv-placeholder'); continue; }
       const title = plain ? v.title : visualHeading(box,v,this.file.report!,this.colors(),this.o.language);
@@ -1385,6 +1398,7 @@ class View {
   private customVisual(v: Visual, raw: Uint8Array, box: HTMLElement, w: number, ht: number, ctx: Ctx, after: Filter[], redraw: () => void, page: Page) {
     const b = this.binding!, p = readPackage(raw), proj = Object.entries(v.roles).filter(([, l]) => l.length);
     const fallback = (why: string) => {
+      box.dataset.unsupported = v.type;
       box.replaceChildren(h('p', { class: 'pv-small' }, `${p?.name || this.s.custom}: ${why}`));
       if (proj.length) { const open = h('button', { type: 'button', class: 'pv-link', onclick: () => { open.remove(); const holder = h('div'); box.append(holder); this.offload(holder, () => { try { const d = b.data({ ...v, roles: { Values: proj.flatMap(([, l]) => l) } }, ['Values'], ['Values'], ctx, after, { max: 500 }); holder.append(this.grid(d, [])); } catch (e) { passOn(e); holder.append(h('p', { class: 'pv-small pv-warn' }, (e as Error).message)); } }); } }, this.s.showData); box.append(open); }
     };
@@ -2120,6 +2134,7 @@ class View {
       );
       return done(d);
     }
+    box.dataset.unsupported = v.type;
     // Anything else with data: its numbers as a table.
     const seen = new Set<string>(), proj = Object.entries(v.roles).filter(([r]) => r !== 'Tooltips').flatMap(([, l]) => l).filter(p => { const id = JSON.stringify(p.field); if (seen.has(id)) return false; seen.add(id); return true; });
     const map = /map|Map|esri/.test(v.type), name = NAMES[v.type] ?? this.s.custom;
@@ -2950,7 +2965,7 @@ class View {
 
   private slicer(v: Visual, box: HTMLElement, ctx: Ctx, redraw: () => void, page: Page) {
     const b = this.binding!, p = (v.roles.Values ?? Object.values(v.roles)[0])?.[0], ref = p && b.columnOf(p.field), col = ref && b.col(ref);
-    if (!ref || !col) { box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
+    if (!ref || !col) { box.dataset.unsupported = v.type; box.append(h('p', { class: 'pv-small' }, this.s.notShown)); return { missed: 0, cut: false }; }
     const key = pickKey(ref), res = b.query([ref], [], ctx, { max: 5000 }), fmt = col.format, c = b.sorter(ref), all = res.rows.map(r => r[0]);
     all.sort(c);
     let now = this.picks.get(key);

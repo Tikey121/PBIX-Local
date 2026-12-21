@@ -15,7 +15,7 @@
     "dist:win": "npm run build && node scripts/build-win.mjs",
     "test:light": "node scripts/verify-light.mjs",
     "test:all-exports": "vite build --mode all-exports --outDir dist-all-exports && node scripts/verify.mjs && node scripts/verify-standalone.mjs && node scripts/verify-go.mjs",
-    "test:e2e": "npm run test:light && node scripts/verify-light-tools.mjs && node scripts/verify-workbook.mjs",
+    "test:e2e": "npm run test:light && node scripts/verify-light-tools.mjs && node scripts/verify-workbook.mjs && node scripts/verify-workspace.mjs",
     "test:portable": "node scripts/verify-portable.mjs"
   },
   "devDependencies": {
@@ -102,6 +102,7 @@
     "files": [
       "dist/**/*",
       "electron/main.cjs",
+      "electron/preload.cjs",
       "package.json"
     ],
     "extraResources": [
