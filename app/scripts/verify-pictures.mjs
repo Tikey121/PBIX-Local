@@ -12,7 +12,7 @@ assert.ok(process.argv[2],'Supply the Sales & Returns PBIX path')
 const root=path.resolve(import.meta.dirname,'..')
 const out=path.resolve(process.env.PBIX_QA_DIR||path.join(root,'test-output','picture-qa'))
 fs.mkdirSync(out,{recursive:true})
-const server=await preview({root,preview:{host:'127.0.0.1',port:0,open:false}})
+const server=await preview({root,build:{outDir:process.env.PBIX_DIST || 'dist'},preview:{host:'127.0.0.1',port:0,open:false}})
 const origin='http://127.0.0.1:'+server.httpServer.address().port
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true})
 const mock=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')

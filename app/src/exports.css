@@ -132,3 +132,16 @@
 .go-prepare p{width:100%}
 .go-summary{padding:8px 14px;overflow-wrap:anywhere}
 .go-summary img{max-height:80px}
+
+.selection-open{display:block;width:100%;text-align:left;color:#12564e;font-weight:750;background:#e2f2ee;border:1px solid #aad4c9;padding:12px;border-radius:8px;margin:14px 0;white-space:normal}
+.selection-open:hover{background:#ccebe3}
+.selection-preview .screen-grid{opacity:1!important}
+.selection-preview tr:has(input:checked) td{background:#e7f8ef}
+.selection-preview td:first-child{min-width:40px;width:40px;position:sticky;left:0;background:white}
+.selection-preview label{overflow-wrap:anywhere}
+.selection-preview tr:not(:has(input:checked)){color:#657678}
+.selection-preview .screen-grid label{padding:3px 0;white-space:nowrap;font-size:12px;gap:6px}
+.selection-preview .screen-grid thead{position:sticky;top:0;z-index:1}
+.selection-preview .selection-omit{color:#667;background:#f4f4f4!important;text-decoration:line-through}
+.selection-preview .screen-grid tr:has(input:checked) .selection-omit{color:#667}
+.selection-preview .screen-list{grid-template-columns:minmax(0,1fr)}

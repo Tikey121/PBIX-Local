@@ -11,7 +11,7 @@
   <body>
     <div id="root"></div>
     <script>
-      window.__PBIX_EXPORT__ = { name: %%PBIX_NAME%%, language: '%%PBIX_LANGUAGE%%', state: %%VIEW_STATE%%, images: %%PICTURES%%, offline: %%OFFLINE_ONLY%%, light: %%REPORT_ONLY%% };
+      window.__PBIX_EXPORT__ = { id: '%%LIGHT_ID%%', name: %%PBIX_NAME%%, language: '%%PBIX_LANGUAGE%%', state: %%VIEW_STATE%%, images: %%PICTURES%%, offline: %%OFFLINE_ONLY%%, light: %%REPORT_ONLY%% };
     </script>
     <script id="pbix-report-data" type="application/octet-stream">%%PBIX_BASE64%%</script>
     <script type="module" src="/src/exportViewer.tsx"></script>

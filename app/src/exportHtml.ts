@@ -20,9 +20,43 @@ function safeJsonString(value: string) {
     .replace(/\u2029/g, '\\u2029')
 }
 
+// Only compress build-time assets. Report bytes, user strings and view
+// state never enter executable code or the decompression bootstrap.
+async function compactTemplate(template: string) {
+  if (typeof CompressionStream === 'undefined') return template
+  const script = /<script type="module"[^>]*>([\s\S]+?)<\/script>/.exec(template)
+  const style = /<style rel="stylesheet"[^>]*>([\s\S]+?)<\/style>/.exec(template)
+  if (!script || !style) return template
+  const source = new Blob([JSON.stringify([style[1],script[1]])])
+  const stream = source.stream().pipeThrough(new CompressionStream('gzip'))
+  const encoded = toBase64(new Uint8Array(await new Response(stream).arrayBuffer()))
+  const bootstrap = `<script type="module">
+try {
+  const bytes = Uint8Array.from(atob("${encoded}"), c => c.charCodeAt(0))
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))
+  const [css,js] = await new Response(stream).json()
+  const style = document.createElement("style")
+  style.textContent = css
+  document.head.append(style)
+  const script = document.createElement("script")
+  script.type = "module"
+  script.textContent = js
+  document.head.append(script)
+} catch {
+  document.getElementById("root").textContent = document.documentElement.lang === "ru"
+    ? "Откройте файл в современном браузере с поддержкой gzip."
+    : "Open this file in a modern browser with gzip support."
+}
+</script>`
+  return template.replace(script[0], bootstrap).replace(style[0],'')
+}
+
 export async function exportInteractiveHtml(opened: OpenedFile, language: Language, task: ReturnType<typeof beginExport>, state?: string, light = false, links:string[] = []) {
   const { default: template } = await import('./assets/export-template.html?raw')
-  const parts = template.split('%%PBIX_BASE64%%')
+  const shell = light ? await compactTemplate(template) : template
+  // A fresh key keeps browser preferences separate even for identically named exports.
+  const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+  const parts = shell.replace('%%LIGHT_ID%%',id).split('%%PBIX_BASE64%%')
   if (parts.length !== 2) throw new Error('Invalid HTML template')
   const include=light&&!offlineOnly&&links.length>0
   const images=include ? await embedPictures(links,{

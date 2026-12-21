@@ -28,6 +28,8 @@ import logo from './assets/pbix-local.png?inline'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { allHtmlExports } from './exportModes'
 import { GoExport } from './GoExport'
+import { SelectionPreview } from './SelectionPreview'
+import { snapshot, type Snapshot } from './visibleData'
 import { exportInteractiveHtml } from './exportHtml'
 import { formatBytes, getInitialLanguage, getShellStrings, type Language, type ShellStrings } from './i18n'
 import { droppedFolder, ProjectError, selectedFolder } from './project'
@@ -51,6 +53,7 @@ function App() {
   const pictureRef = useRef<(() => string[]) | null>(null)
   const [links,setLinks] = useState<string[]>([])
   const [includeImages,setIncludeImages] = useState(false)
+  const [selection, setSelection] = useState<Snapshot | null>(null)
   const saveState = useRef<HTMLInputElement>(null)
   const shellRef = useRef<HTMLElement>(null)
   const dragDepth = useRef(0)
@@ -115,6 +118,7 @@ function App() {
     request.current++
     setReading(false)
     setReady(null)
+    setSelection(null)
     setOpened(null)
     setNotice('')
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -234,6 +238,15 @@ function App() {
             <input type="checkbox" checked={includeImages} onChange={e=>setIncludeImages(e.target.checked)} />
             <span>{t.includeImages} ({links.length>256?'256+':links.length})<br/>{[...new Set(links.map(url=>new URL(url).host))].join(', ')}</span>
           </label>}
+          {light && <button type="button" className="selection-open" onClick={() => {
+            exportDialog.current?.close()
+            const viewer = shellRef.current?.querySelector<HTMLElement>('.pbix-viewer')
+            try {
+              if (viewer) setSelection(snapshot(viewer))
+            } catch {
+              setSelection({blocks: [], busy: true, skipped: 0})
+            }
+          }}>{t.selectionOpen}</button>}
           <div className="dialog-actions">
             <button className="button button-secondary" type="button" autoFocus onClick={() => exportDialog.current?.close()}>{t.cancel}</button>
             <button className="button button-primary" type="button" onClick={() => {
@@ -243,6 +256,8 @@ function App() {
           </div>
         </dialog>
       )}
+
+      {opened && selection && <SelectionPreview data={selection} language={language} dismiss={() => setSelection(null)} />}
 
       {notice && (
         <div className="notice" role={notice === 'exportReady' ? 'status' : 'alert'}>

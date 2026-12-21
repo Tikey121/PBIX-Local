@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PackageCheck, X } from 'lucide-react'
 import logo from './assets/pbix-local.png?inline'
@@ -6,13 +6,15 @@ import InlinePbixWorker from 'pbixview/worker?worker&inline'
 import './index.css'
 import './App.css'
 import './exports.css'
+import './light.css'
+import { LightTools } from './LightTools'
 import { EngineView, type OpenedFile } from './EngineView'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { formatBytes, getShellStrings, type Language } from './i18n'
 
 declare global {
   interface Window {
-    __PBIX_EXPORT__?: { name: string; language: Language; state?: string; images?: [string,string][]; offline?: boolean; light?: boolean }
+    __PBIX_EXPORT__?: { id?: string; name: string; language: Language; state?: string; images?: [string,string][]; offline?: boolean; light?: boolean }
   }
 }
 
@@ -35,11 +37,33 @@ function loadEmbeddedReport(): OpenedFile | null {
   }
 }
 
+function loadView(key: string) {
+  const config = window.__PBIX_EXPORT__
+  const language: Language = config?.language === 'en' ? 'en' : 'ru'
+  const fallback = {language,state:config?.state || undefined,notice:''}
+  try {
+    const raw = key && localStorage.getItem(key)
+    if (!raw) return fallback
+    const saved = JSON.parse(raw)
+    const view = JSON.parse(saved.state)
+    if (typeof view.page !== 'string' || !['ru','en'].includes(saved.language) ||
+        !['picks','sources','slicers','trees','text','drill','tableOrder'].every(k =>
+          Array.isArray(view[k]) && view[k].every(Array.isArray))) throw Error()
+    return {language:saved.language as Language,state:String(saved.state),notice:''}
+  } catch {
+    return {...fallback,notice:getShellStrings(language).storageError}
+  }
+}
+
 export function ExportViewer() {
   const light = window.__PBIX_EXPORT__?.light === true
   const [opened] = useState<OpenedFile | null>(loadEmbeddedReport)
-  const [language, setLanguage] = useState<Language>(window.__PBIX_EXPORT__?.language === 'en' ? 'en' : 'ru')
-  const [notice, setNotice] = useState('')
+  const id = window.__PBIX_EXPORT__?.id
+  const storageKey = light && id ? 'pbix-light-view:' + id : ''
+  const [view] = useState(() => loadView(storageKey))
+  const [language, setLanguage] = useState<Language>(view.language)
+  const [notice, setNotice] = useState(view.notice)
+  const stateRef = useRef<(() => string) | null>(null)
   const t = getShellStrings(language)
   const workerFactory = useCallback(() => new InlinePbixWorker(), [])
 
@@ -49,7 +73,7 @@ export function ExportViewer() {
   }, [language, opened])
 
   return (
-    <main className="app-shell is-open">
+    <main className={light ? "app-shell is-open light-view" : "app-shell is-open"}>
       <header className="topbar">
         <div className="brand brand-static">
           <img className="brand-mark" src={logo} alt="" />
@@ -63,6 +87,7 @@ export function ExportViewer() {
         )}
         <div className="topbar-actions">
           <span className="standalone-badge"><PackageCheck size={15} /> {light ? 'HTML Light' : t.standalone}</span>
+          {light && opened && <LightTools language={language} storageKey={storageKey} stateRef={stateRef} notify={setNotice} />}
           <LanguageSwitcher language={language} label={t.language} onChange={setLanguage} />
         </div>
       </header>
@@ -74,7 +99,7 @@ export function ExportViewer() {
         </div>
       )}
 
-      {opened && <EngineView opened={opened} language={language} workerFactory={workerFactory} reportOnly={light} initialState={window.__PBIX_EXPORT__?.state || undefined} />}
+      {opened && <EngineView opened={opened} language={language} workerFactory={workerFactory} reportOnly={light} initialState={view.state} stateRef={stateRef} />}
     </main>
   )
 }

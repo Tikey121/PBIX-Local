@@ -95,7 +95,9 @@ Matrix export includes expanded rows and calculated totals. Collapsed descendant
 
 #### HTML Light
 
-Click **HTML Light** to save an offline, interactive report without the Data, Formulas and Queries tabs. Keep the current page, slicers and zoom or uncheck the option to open the original view. **HTML Light embeds the entire source file**, including data outside the current filters. Only send it to recipients who may see the complete report.
+Click **HTML Light** to save an offline, interactive report without the Data, Formulas and Queries tabs. Keep the current page, slicers and zoom or uncheck the option to open the original view. **Save with source file embeds the entire source file**, including data outside the current filters. Only send it to recipients who may see the complete report.
+
+Use **Only selected data without the source…** to share a searchable, printable HTML snapshot. Check the rows and headings to include and uncheck any unwanted columns. Review totals before sharing. The interactive file also offers table search, local view preferences, PNG export and browser printing to PDF.
 
 Choose **All** or **Clear** to remove a saved slicer selection. **Clear choices** clears the current page’s interactive selections while preserving report, page, visual and role restrictions. The PBIX file remains unchanged.
 
@@ -202,7 +204,9 @@ Get-FileHash .\PBIX-Local-2.0.1-portable.exe -Algorithm SHA256
 
 #### HTML Light
 
-Нажмите **HTML Light**, чтобы сохранить автономный интерактивный отчёт без вкладок «Данные», «Формулы» и «Запросы». По умолчанию сохраняются текущая страница, срезы и масштаб. Снимите флажок, чтобы открывать исходный вид отчёта. **В HTML Light встроен весь исходный файл**, включая данные вне текущего выбора. Передавайте его только тем, кому разрешён доступ ко всему отчёту.
+Нажмите **HTML Light**, чтобы сохранить автономный интерактивный отчёт без вкладок «Данные», «Формулы» и «Запросы». По умолчанию сохраняются текущая страница, срезы и масштаб. Снимите флажок, чтобы открывать исходный вид отчёта. **Кнопка «Сохранить с исходником» включает весь исходный файл**, включая данные вне текущего выбора. Передавайте его только тем, кому разрешён доступ ко всему отчёту.
+
+Для снимка с поиском и печатью выберите **Только выбранные данные без исходника…**. Отметьте строки и заголовки, снимите флажки с лишних столбцов. Перед передачей проверьте итоги. В полном интерактивном файле доступны поиск по таблицам, сохранение вида в браузере, экспорт в PNG и печать в PDF.
 
 Выберите **«Все»** в списке или **«Очистить»** на срезе. **«Сбросить выбор»** снимает интерактивные выделения и доступные срезы страницы. Ограничения отчёта, страницы, визуала и роли сохраняются. Исходный PBIX не меняется.
 
